@@ -271,14 +271,14 @@ router.post(
 
             const urlDashboard = await subirArchivoADrive(fileDashboard, ID_CARPETA_DRIVE_CAMIONETAS_USO);
             const urlExterior = await subirArchivoADrive(fileExterior, ID_CARPETA_DRIVE_CAMIONETAS_USO);
-            const urlExteriorRear = await subirArchivoADrive(fileExteriorRear, ID_CARPETA_DRIVE_CAMIONETAS_USO);
+            await subirArchivoADrive(fileExteriorRear, ID_CARPETA_DRIVE_CAMIONETAS_USO);
 
             const alertaFinDeSemana = (log_type === 'Salida' || log_type === 'Relevo') && esHorarioFinDeSemana() ? 1 : 0;
 
             await connection.query(
                 `INSERT INTO vehicle_logs 
-                 (id_vehicle, id_employee, id_project, log_type, odometer_reading, fuel_level, destination_or_origin, notes, photo_dashboard_url, photo_exterior_url, photo_exterior_rear_url, gps_coordinates, is_weekend_alert)
-                 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (id_vehicle, id_employee, id_project, log_type, odometer_reading, fuel_level, destination_or_origin, notes, photo_dashboard_url, photo_exterior_url, gps_coordinates, is_weekend_alert)
+                 VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     idVehiculoNum,
                     idEmpleadoAutenticado,
@@ -289,7 +289,6 @@ router.post(
                     notes ? String(notes).trim() : null,
                     String(urlDashboard).slice(0, 500),
                     String(urlExterior).slice(0, 500),
-                    String(urlExteriorRear).slice(0, 500),
                     gps_coordinates ? String(gps_coordinates).trim().slice(0, 120) : null,
                     alertaFinDeSemana
                 ]

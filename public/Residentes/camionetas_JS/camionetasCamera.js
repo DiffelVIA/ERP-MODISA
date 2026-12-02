@@ -125,4 +125,4 @@
         obtenerCoordenadasActuales,
         procesarFotoConMarcaAgua
     };
-})();
+})(); 

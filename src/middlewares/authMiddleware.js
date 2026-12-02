@@ -73,4 +73,4 @@ const verificarRol = (rolesPermitidos = []) => {
 module.exports = {
   verificarToken,
   verificarRol
-};
+}; 

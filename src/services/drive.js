@@ -5,14 +5,24 @@ const { drive } = require('../config/google');
 
 async function subirArchivoADrive(fileObject, idCarpetaDrive, nombrePersonalizado = null) {
   try {
-    const extension = path.extname(fileObject.originalname) || '.pdf';
-    const nombreFinal = nombrePersonalizado 
-      ? (nombrePersonalizado.endsWith('.pdf') ? nombrePersonalizado : `${nombrePersonalizado}${extension}`)
+    if (!fileObject) {
+      throw new Error('No se recibió ningún archivo para subir a Google Drive.');
+    }
+
+    const mimeType = fileObject.mimetype || 'application/octet-stream';
+    let extensionPorDefecto = '.pdf';
+    if (mimeType === 'image/jpeg') extensionPorDefecto = '.jpg';
+    else if (mimeType === 'image/png') extensionPorDefecto = '.png';
+    else if (mimeType === 'image/webp') extensionPorDefecto = '.webp';
+
+    const extension = path.extname(fileObject.originalname || '') || extensionPorDefecto;
+    const nombreFinal = nombrePersonalizado
+      ? (nombrePersonalizado.endsWith(extension) ? nombrePersonalizado : `${nombrePersonalizado}${extension}`)
       : `${Date.now()}${extension}`;
 
     const fileMetadata = {
       name: nombreFinal,
-      parents: [idCarpetaDrive],
+      parents: [idCarpetaDrive]
     };
 
     let bodyStream;
@@ -21,20 +31,20 @@ async function subirArchivoADrive(fileObject, idCarpetaDrive, nombrePersonalizad
     } else if (fileObject.path && fs.existsSync(fileObject.path)) {
       bodyStream = fs.createReadStream(fileObject.path);
     } else {
-      throw new Error("El archivo recibido no contiene un buffer válido ni una ruta en disco.");
+      throw new Error('El archivo recibido no contiene un buffer válido ni una ruta en disco.');
     }
 
     const media = {
-      mimeType: fileObject.mimetype || 'application/pdf',
-      body: bodyStream,
+      mimeType,
+      body: bodyStream
     };
 
     const response = await drive.files.create({
       requestBody: fileMetadata,
-      media: media,
+      media,
       supportsAllDrives: true,
       supportsTeamDrives: true,
-      fields: 'id, webViewLink',
+      fields: 'id, webViewLink'
     });
 
     if (fileObject && fileObject.path && fs.existsSync(fileObject.path)) {
@@ -43,10 +53,12 @@ async function subirArchivoADrive(fileObject, idCarpetaDrive, nombrePersonalizad
 
     return response.data.webViewLink;
   } catch (error) {
-    console.error("❌ Error interno en la subida a Google Drive API:", error);
-    
+    console.error('❌ Error interno en la subida a Google Drive API:', error);
+
     if (fileObject && fileObject.path && fs.existsSync(fileObject.path)) {
-      fs.unlinkSync(fileObject.path);
+      try {
+        fs.unlinkSync(fileObject.path);
+      } catch (e) {}
     }
     throw error;
   }

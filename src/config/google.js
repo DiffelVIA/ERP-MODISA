@@ -46,4 +46,4 @@ oauth2Client.setCredentials({
 const drive = google.drive({ version: 'v3', auth: oauth2Client });
 const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
 
-module.exports = { drive, gmail, oauth2Client, SCOPES };
+module.exports = { drive, gmail, oauth2Client, SCOPES }; 

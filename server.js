@@ -58,7 +58,20 @@ app.use('/api/camionetas', vehiclesRouter);
 app.use('/api', categoriesRouter);
 app.use('/api', minutesRouter);
 
-const PORT = process.env.PORT;
+app.use((err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ error: 'El archivo excede el tamaño máximo permitido de 10 MB.' });
+  }
+  console.error('❌ Error no controlado en el servidor:', err);
+  return res.status(err && err.status ? err.status : 500).json({
+    error: 'Ocurrió un error interno en el servidor.'
+  });
+});
+
+const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en el puerto ${PORT}`);
   iniciarWhatsApp();
