@@ -1,5 +1,6 @@
 (() => {
     let coordenadasActuales = 'GPS pendiente';
+    const TAMANO_MAXIMO_BYTES = 10 * 1024 * 1024;
 
     function actualizarCoordenadasGPS(callbackEstado) {
         if (!navigator.geolocation) {
@@ -35,7 +36,12 @@
                 return;
             }
 
-            if (file.type && !file.type.startsWith('image/')) {
+            if (file.size > TAMANO_MAXIMO_BYTES) {
+                reject(new Error('La fotografía excede el tamaño máximo permitido de 10 MB.'));
+                return;
+            }
+
+            if (!file.type || !file.type.startsWith('image/')) {
                 reject(new Error('El archivo seleccionado no es una imagen válida.'));
                 return;
             }
@@ -46,13 +52,17 @@
                 img.onload = () => {
                     const maxAncho = 1280;
                     const escala = img.width > maxAncho ? maxAncho / img.width : 1;
-                    const ancho = Math.round(img.width * escala);
-                    const alto = Math.round(img.height * escala);
+                    const ancho = Math.max(1, Math.round(img.width * escala));
+                    const alto = Math.max(1, Math.round(img.height * escala));
 
                     const canvas = document.createElement('canvas');
                     canvas.width = ancho;
                     canvas.height = alto;
                     const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        reject(new Error('No se pudo inicializar el lienzo para certificar la imagen.'));
+                        return;
+                    }
 
                     ctx.drawImage(img, 0, 0, ancho, alto);
 

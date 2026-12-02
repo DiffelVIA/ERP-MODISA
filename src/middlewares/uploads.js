@@ -4,25 +4,36 @@ const path = require('path');
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024 
+    fileSize: 10 * 1024 * 1024
   },
   fileFilter: (req, file, cb) => {
-    if (file.fieldname === 'ticketFile' || file.fieldname === 'pdfFile') {
-      const extension = path.extname(file.originalname).toLowerCase();
-      const mimeType = file.mimetype;
+    const extension = path.extname(file.originalname || '').toLowerCase();
+    const mimeType = String(file.mimetype || '').toLowerCase();
 
-      const esImagenOPdf = mimeType.startsWith('image/') || 
-                           mimeType === 'application/pdf' || 
-                           extension === '.pdf';
+    if (file.fieldname === 'ticketFile' || file.fieldname === 'pdfFile') {
+      const esImagenOPdf = mimeType.startsWith('image/') ||
+        mimeType === 'application/pdf' ||
+        extension === '.pdf';
 
       if (esImagenOPdf) {
-        cb(null, true);
-      } else {
-        cb(new Error('Formato no permitido para el comprobante. Solo se admiten imágenes o archivos PDF.'));
+        return cb(null, true);
       }
-    } else {
-      cb(null, true); 
+      return cb(new Error('Formato no permitido para el comprobante. Solo se admiten imágenes o archivos PDF.'));
     }
+
+    if (
+      file.fieldname === 'photo_dashboard' ||
+      file.fieldname === 'photo_exterior' ||
+      file.fieldname === 'photo_exterior_rear'
+    ) {
+      const extensionesImagen = ['.jpg', '.jpeg', '.png', '.webp'];
+      if (mimeType.startsWith('image/') && extensionesImagen.includes(extension)) {
+        return cb(null, true);
+      }
+      return cb(new Error('Formato de fotografía no válido. Solo se permiten imágenes JPG, PNG o WEBP.'));
+    }
+
+    return cb(null, true);
   }
 });
 

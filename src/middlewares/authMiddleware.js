@@ -57,8 +57,7 @@ const verificarRol = (rolesPermitidos = []) => {
 
       const tienePermiso = roles.some(rolPermitido => {
         const rolPermitidoNormalizado = normalizarTexto(rolPermitido);
-        return rolUsuarioNormalizado === rolPermitidoNormalizado ||
-               (rolUsuarioNormalizado.includes('gerente') && rolUsuarioNormalizado.includes('administrac'));
+        return rolUsuarioNormalizado === rolPermitidoNormalizado;
       });
 
       if (tienePermiso) {

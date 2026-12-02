@@ -34,6 +34,22 @@ const limpiarArchivosTemporales = (files) => {
     });
 };
 
+const ejecutarUploadMovimiento = (req, res, next) => {
+    const middleware = upload.fields([
+        { name: 'photo_dashboard', maxCount: 1 },
+        { name: 'photo_exterior', maxCount: 1 },
+        { name: 'photo_exterior_rear', maxCount: 1 }
+    ]);
+
+    middleware(req, res, (err) => {
+        if (!err) return next();
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(400).json({ error: 'Alguna fotografía excede el tamaño máximo permitido de 10 MB.' });
+        }
+        return res.status(400).json({ error: err.message || 'Error al procesar las fotografías enviadas.' });
+    });
+};
+
 const obtenerHoraMexico = () => {
     return new Intl.DateTimeFormat('es-MX', {
         timeZone: 'America/Mexico_City',
@@ -86,7 +102,7 @@ router.post('/unidades', verificarToken, verificarRol(rolesAdminFlotilla), async
         const [result] = await pool.query(
             `INSERT INTO vehicles (unit_name, plate, brand_model, tank_capacity_liters, current_odometer)
              VALUES (?, ?, ?, ?, ?)`,
-            [unit_name.trim(), plate.trim().toUpperCase(), brand_model.trim(), capacidad, odometro]
+            [unit_name.trim().slice(0, 100), plate.trim().toUpperCase().slice(0, 30), brand_model.trim().slice(0, 120), capacidad, odometro]
         );
         res.status(201).json({ success: true, id_vehicle: result.insertId, message: 'Camioneta registrada correctamente.' });
     } catch (error) {
@@ -115,9 +131,9 @@ router.put('/unidades/:id', verificarToken, verificarRol(rolesAdminFlotilla), as
             : `UPDATE vehicles SET unit_name = ?, plate = ?, brand_model = ?, tank_capacity_liters = ?, current_odometer = ?, status = ? WHERE id_vehicle = ?`;
 
         const [result] = await pool.query(sql, [
-            unit_name.trim(),
-            plate.trim().toUpperCase(),
-            brand_model.trim(),
+            unit_name.trim().slice(0, 100),
+            plate.trim().toUpperCase().slice(0, 30),
+            brand_model.trim().slice(0, 120),
             capacidad,
             odometro,
             estadoValido,
@@ -162,11 +178,7 @@ router.post('/probar-whatsapp', verificarToken, verificarRol(rolesAdminFlotilla)
 router.post(
     '/movimiento',
     verificarToken,
-    upload.fields([
-        { name: 'photo_dashboard', maxCount: 1 },
-        { name: 'photo_exterior', maxCount: 1 },
-        { name: 'photo_exterior_rear', maxCount: 1 }
-    ]),
+    ejecutarUploadMovimiento,
     async (req, res) => {
         const {
             id_vehicle,
@@ -275,9 +287,9 @@ router.post(
                     String(fuel_level).trim().slice(0, 30),
                     ubicacionFinal,
                     notes ? String(notes).trim() : null,
-                    urlDashboard,
-                    urlExterior,
-                    urlExteriorRear,
+                    String(urlDashboard).slice(0, 500),
+                    String(urlExterior).slice(0, 500),
+                    String(urlExteriorRear).slice(0, 500),
                     gps_coordinates ? String(gps_coordinates).trim().slice(0, 120) : null,
                     alertaFinDeSemana
                 ]
@@ -370,4 +382,4 @@ router.get('/historial-movimientos', verificarToken, verificarRol(rolesAdminFlot
     }
 });
 
-module.exports = router; 
+module.exports = router;

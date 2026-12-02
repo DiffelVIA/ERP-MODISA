@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const { google } = require('googleapis');
 
-// MODIFICACIÓN SOLUCIÓN (Ciberseguridad): Priorizar variables de entorno (.env) y proteger lectura de credentials.json con try/catch
 let fileClientId = null;
 let fileClientSecret = null;
 
@@ -24,8 +23,8 @@ if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || fileClientId;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || fileClientSecret;
 
-const redirectUri = process.env.NODE_ENV === 'production' 
-  ? 'https://erp-modisa.onrender.com/api/auth/google/callback' 
+const redirectUri = process.env.NODE_ENV === 'production'
+  ? 'https://erp-modisa.onrender.com/api/auth/google/callback'
   : 'http://localhost:3000/api/auth/google/callback';
 
 const oauth2Client = new google.auth.OAuth2(
@@ -36,7 +35,6 @@ const oauth2Client = new google.auth.OAuth2(
 
 const SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/gmail.send'
 ];
 
