@@ -189,7 +189,8 @@ router.post(
             return res.status(401).json({ error: 'Sesión de empleado no válida. Vuelve a iniciar sesión.' });
         }
 
-        if (!id_vehicle || !log_type || !odometer_reading || !fuel_level) {
+        const idVehiculoNum = parseInt(id_vehicle, 10);
+        if (isNaN(idVehiculoNum) || idVehiculoNum <= 0 || !log_type || !odometer_reading || !fuel_level) {
             limpiarArchivosTemporales(req.files);
             return res.status(400).json({ error: 'Completa todos los campos obligatorios de la bitácora.' });
         }
@@ -197,6 +198,11 @@ router.post(
         if (!fileDashboard || !fileExterior || !fileExteriorRear) {
             limpiarArchivosTemporales(req.files);
             return res.status(400).json({ error: 'Las 3 fotografías obligatorias (tablero, esquina delantera izquierda y esquina trasera derecha) son requeridas.' });
+        }
+
+        if (!ID_CARPETA_DRIVE_CAMIONETAS_USO || typeof ID_CARPETA_DRIVE_CAMIONETAS_USO !== 'string') {
+            limpiarArchivosTemporales(req.files);
+            return res.status(500).json({ error: 'No está configurada la carpeta de destino en Google Drive.' });
         }
 
         const tiposPermitidos = ['Salida', 'Relevo', 'Entrega'];
@@ -212,16 +218,19 @@ router.post(
         }
 
         const connection = await pool.getConnection();
+        let transaccionActiva = false;
         try {
             await connection.beginTransaction();
+            transaccionActiva = true;
 
             const [vehiculos] = await connection.query(
                 `SELECT * FROM vehicles WHERE id_vehicle = ? FOR UPDATE`,
-                [id_vehicle]
+                [idVehiculoNum]
             );
 
             if (vehiculos.length === 0) {
                 await connection.rollback();
+                transaccionActiva = false;
                 limpiarArchivosTemporales(req.files);
                 return res.status(404).json({ error: 'La camioneta seleccionada no existe.' });
             }
@@ -230,6 +239,7 @@ router.post(
 
             if (odometroNuevo < unidad.current_odometer) {
                 await connection.rollback();
+                transaccionActiva = false;
                 limpiarArchivosTemporales(req.files);
                 return res.status(400).json({
                     error: `Kilometraje inválido: El odómetro registrado (${odometroNuevo.toLocaleString('es-MX')} km) no puede ser menor al último odómetro de la unidad (${unidad.current_odometer.toLocaleString('es-MX')} km).`
@@ -238,13 +248,14 @@ router.post(
 
             if (log_type === 'Salida' && unidad.status === 'Mantenimiento') {
                 await connection.rollback();
+                transaccionActiva = false;
                 limpiarArchivosTemporales(req.files);
                 return res.status(400).json({ error: 'La unidad se encuentra en Mantenimiento y no puede asignarse.' });
             }
 
             const ubicacionFinal = log_type === 'Entrega'
                 ? 'Oficina Central (Resguardo)'
-                : (destination_or_origin && destination_or_origin.trim() ? destination_or_origin.trim() : 'Uso General / Comisión');
+                : (destination_or_origin && destination_or_origin.trim() ? destination_or_origin.trim().slice(0, 255) : 'Uso General / Comisión');
 
             const urlDashboard = await subirArchivoADrive(fileDashboard, ID_CARPETA_DRIVE_CAMIONETAS_USO);
             const urlExterior = await subirArchivoADrive(fileExterior, ID_CARPETA_DRIVE_CAMIONETAS_USO);
@@ -257,13 +268,13 @@ router.post(
                  (id_vehicle, id_employee, id_project, log_type, odometer_reading, fuel_level, destination_or_origin, notes, photo_dashboard_url, photo_exterior_url, photo_exterior_rear_url, gps_coordinates, is_weekend_alert)
                  VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
-                    id_vehicle,
+                    idVehiculoNum,
                     idEmpleadoAutenticado,
                     log_type,
                     odometroNuevo,
-                    fuel_level.trim(),
+                    String(fuel_level).trim().slice(0, 30),
                     ubicacionFinal,
-                    notes ? notes.trim() : null,
+                    notes ? String(notes).trim() : null,
                     urlDashboard,
                     urlExterior,
                     urlExteriorRear,
@@ -277,18 +288,19 @@ router.post(
                     `UPDATE vehicles 
                      SET status = 'En uso', current_odometer = ?, current_driver_id = ?, current_project_id = NULL, last_location = ?
                      WHERE id_vehicle = ?`,
-                    [odometroNuevo, idEmpleadoAutenticado, ubicacionFinal, id_vehicle]
+                    [odometroNuevo, idEmpleadoAutenticado, ubicacionFinal, idVehiculoNum]
                 );
             } else {
                 await connection.query(
                     `UPDATE vehicles 
                      SET status = 'Disponible', current_odometer = ?, current_driver_id = NULL, current_project_id = NULL, last_location = ?
                      WHERE id_vehicle = ?`,
-                    [odometroNuevo, ubicacionFinal, id_vehicle]
+                    [odometroNuevo, ubicacionFinal, idVehiculoNum]
                 );
             }
 
             await connection.commit();
+            transaccionActiva = false;
             limpiarArchivosTemporales(req.files);
 
             try {
@@ -313,7 +325,7 @@ router.post(
                     ].join('\n');
                 }
 
-                notificarAlertaFlotilla(textoNotificacion);
+                await notificarAlertaFlotilla(textoNotificacion);
             } catch (errWa) {
                 console.error('⚠️ Error al preparar notificación en tiempo real de flotilla:', errWa.message);
             }
@@ -323,7 +335,11 @@ router.post(
                 message: 'Movimiento de bitácora registrado con éxito y respaldo fotográfico guardado.'
             });
         } catch (error) {
-            await connection.rollback();
+            if (transaccionActiva) {
+                try {
+                    await connection.rollback();
+                } catch (e) {}
+            }
             limpiarArchivosTemporales(req.files);
             console.error('❌ Error al registrar movimiento de camioneta:', error);
             res.status(500).json({ error: 'Error al guardar el movimiento de la camioneta.' });

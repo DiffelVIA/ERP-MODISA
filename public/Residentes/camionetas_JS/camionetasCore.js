@@ -22,7 +22,7 @@
     function mostrarMensaje(texto, esError = false) {
         const box = document.getElementById('contenedor-mensaje-estado');
         if (!box) return;
-        box.textContent = texto || (esError ? 'Ocurrió un error inesperado.' : 'Operación completada.');
+        box.textContent = texto || (esError ? 'Error al guardar el movimiento de la camioneta.' : 'Operación completada.');
         box.className = `mensaje-flotilla ${esError ? 'error' : 'exito'}`;
         box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -188,11 +188,11 @@
             : 'Uso General / Comisión';
 
         const formData = new FormData();
-        formData.append('id_vehicle', idVehicle);
-        formData.append('id_employee', idEmpleado);
-        formData.append('log_type', logType);
-        formData.append('odometer_reading', odometer);
-        formData.append('fuel_level', fuelLevel);
+        formData.append('id_vehicle', String(idVehicle).trim());
+        formData.append('id_employee', String(idEmpleado).trim());
+        formData.append('log_type', String(logType).trim());
+        formData.append('odometer_reading', String(odometer).trim());
+        formData.append('fuel_level', String(fuelLevel).trim());
         formData.append('destination_or_origin', ubicacionCalculada);
         if (notes) formData.append('notes', notes);
         formData.append('gps_coordinates', window.CamionetasCamera?.obtenerCoordenadasActuales?.() || '');
@@ -208,7 +208,7 @@
         try {
             const resp = await window.CamionetasApi.enviarMovimiento(formData);
             if (resp && resp.success === false) return;
-            mostrarMensaje(resp?.message || 'Movimiento de camioneta guardado correctamente.', false);
+            mostrarMensaje(resp?.message || 'Movimiento de bitácora registrado con éxito y respaldo fotográfico guardado.', false);
             e.target.reset();
             fotosProcesadas.tablero = null;
             fotosProcesadas.exterior = null;
