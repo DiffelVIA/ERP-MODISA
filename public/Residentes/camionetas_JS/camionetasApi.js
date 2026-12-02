@@ -8,8 +8,8 @@
             ? window.CamionetasAuth.obtenerDatosUsuarioSesion()
             : { token: localStorage.getItem('jwtToken') || '' };
         const headers = {};
-        if (sesion.token) {
-            headers['Authorization'] = `Bearer ${sesion.token}`;
+        if (sesion?.token && typeof sesion.token === 'string') {
+            headers['Authorization'] = `Bearer ${sesion.token.trim()}`;
         }
         if (esJson) {
             headers['Content-Type'] = 'application/json';
@@ -28,13 +28,24 @@
         return false;
     }
 
+    async function parsearRespuestaSegura(res) {
+        const texto = await res.text();
+        if (!texto) return {};
+        try {
+            return JSON.parse(texto);
+        } catch {
+            return { error: texto.trim() };
+        }
+    }
+
     async function obtenerUnidades() {
         const res = await fetch(`${API_BASE}/unidades`, {
+            method: 'GET',
             headers: obtenerHeadersAuth(true)
         });
         if (manejarRespuestaNoAutorizada(res)) return [];
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Error al obtener las camionetas.');
+        const data = await parsearRespuestaSegura(res);
+        if (!res.ok) throw new Error(data.error || data.message || 'Error al obtener las camionetas.');
         return data;
     }
 
@@ -45,8 +56,8 @@
             body: formData
         });
         if (manejarRespuestaNoAutorizada(res)) return { success: false };
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Error al registrar el movimiento.');
+        const data = await parsearRespuestaSegura(res);
+        if (!res.ok) throw new Error(data.error || data.message || 'Error al registrar el movimiento.');
         return data;
     }
 

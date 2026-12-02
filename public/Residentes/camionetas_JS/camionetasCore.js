@@ -14,7 +14,7 @@
 
     function inicializarGPS() {
         const lblGps = document.getElementById('texto-estado-gps');
-        window.CamionetasCamera.actualizarCoordenadasGPS((texto) => {
+        window.CamionetasCamera?.actualizarCoordenadasGPS?.((texto) => {
             if (lblGps) lblGps.textContent = `📍 Ubicación certificada: ${texto}`;
         });
     }
@@ -22,7 +22,7 @@
     function mostrarMensaje(texto, esError = false) {
         const box = document.getElementById('contenedor-mensaje-estado');
         if (!box) return;
-        box.textContent = texto;
+        box.textContent = texto || (esError ? 'Ocurrió un error inesperado.' : 'Operación completada.');
         box.className = `mensaje-flotilla ${esError ? 'error' : 'exito'}`;
         box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -35,7 +35,7 @@
     async function cargarCatalogosIniciales() {
         try {
             const unidades = await window.CamionetasApi.obtenerUnidades();
-            listaUnidades = unidades;
+            listaUnidades = Array.isArray(unidades) ? unidades : [];
             renderizarTarjetasUnidades();
             poblarSelects();
         } catch (error) {
@@ -159,18 +159,19 @@
         ocultarMensaje();
 
         const btn = document.getElementById('btn-submit-movimiento');
-        const { idEmpleado } = window.CamionetasAuth.obtenerDatosUsuarioSesion();
+        const sesion = window.CamionetasAuth?.obtenerDatosUsuarioSesion?.() || {};
+        const idEmpleado = sesion.idEmpleado;
 
         if (!idEmpleado) {
             mostrarMensaje('No se pudo identificar tu usuario de empleado. Vuelve a iniciar sesión.', true);
             return;
         }
 
-        const idVehicle = document.getElementById('mov-unidad').value;
-        const logType = document.getElementById('mov-tipo').value;
-        const odometer = document.getElementById('mov-odometro').value;
-        const fuelLevel = document.getElementById('mov-combustible').value;
-        const notes = document.getElementById('mov-notas').value.trim();
+        const idVehicle = document.getElementById('mov-unidad')?.value || '';
+        const logType = document.getElementById('mov-tipo')?.value || '';
+        const odometer = document.getElementById('mov-odometro')?.value || '';
+        const fuelLevel = document.getElementById('mov-combustible')?.value || '';
+        const notes = document.getElementById('mov-notas')?.value.trim() || '';
 
         if (!idVehicle || !logType || !odometer || !fuelLevel) {
             mostrarMensaje('Por favor completa todos los campos obligatorios marcados con *.', true);
@@ -194,17 +195,20 @@
         formData.append('fuel_level', fuelLevel);
         formData.append('destination_or_origin', ubicacionCalculada);
         if (notes) formData.append('notes', notes);
-        formData.append('gps_coordinates', window.CamionetasCamera.obtenerCoordenadasActuales());
+        formData.append('gps_coordinates', window.CamionetasCamera?.obtenerCoordenadasActuales?.() || '');
         formData.append('photo_dashboard', fotosProcesadas.tablero);
         formData.append('photo_exterior', fotosProcesadas.exterior);
         formData.append('photo_exterior_rear', fotosProcesadas.traseraDer);
 
-        btn.disabled = true;
-        btn.textContent = 'Subiendo evidencias y guardando...';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Subiendo evidencias y guardando...';
+        }
 
         try {
             const resp = await window.CamionetasApi.enviarMovimiento(formData);
-            mostrarMensaje(resp.message, false);
+            if (resp && resp.success === false) return;
+            mostrarMensaje(resp?.message || 'Movimiento de camioneta guardado correctamente.', false);
             e.target.reset();
             fotosProcesadas.tablero = null;
             fotosProcesadas.exterior = null;
@@ -212,10 +216,12 @@
             limpiarPreviews(['preview-foto-tablero', 'preview-foto-exterior', 'preview-foto-trasera-der']);
             await cargarCatalogosIniciales();
         } catch (error) {
-            mostrarMensaje(error.message, true);
+            mostrarMensaje(error.message || 'Error al guardar el movimiento de la camioneta.', true);
         } finally {
-            btn.disabled = false;
-            btn.textContent = 'Guardar Registro de Bitácora';
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Guardar Registro de Bitácora';
+            }
         }
     }
 })();
