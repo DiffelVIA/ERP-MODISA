@@ -108,7 +108,8 @@ const iniciarWhatsApp = async () => {
             if (connection === 'close') {
                 whatsappConectado = false;
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
-                const esConflictoSesion = statusCode === 440 || statusCode === 405;
+                const esConflictoSesion = statusCode === 440;
+                const esRechazoRegistro405 = statusCode === 405;
                 const esCierreSesion = statusCode === DisconnectReason.loggedOut || statusCode === 401;
 
                 console.log(`🔴 Conexión de WhatsApp cerrada (Status ${statusCode}).`);
@@ -124,6 +125,10 @@ const iniciarWhatsApp = async () => {
                     console.warn('⚠ Conflict 440 detectado: Otra instancia activa con esta sesión. Se detiene la reconexión cíclica.');
                     reconnectAttempts = 0;
                     return;
+                }
+
+                if (esRechazoRegistro405) {
+                    console.warn('⚠️ Status 405 detectado: WhatsApp rechazó el intento de conexión/registro. Se reintentará con espera.');
                 }
 
                 if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
