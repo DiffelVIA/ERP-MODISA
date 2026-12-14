@@ -9,6 +9,8 @@ const { notificarModificacionContrato } = require('../services/whatsapp');
 
 const { gmail } = require('../config/google');
 
+const esIdEnteroPositivo = (valor) => /^\d+$/.test(String(valor || '').trim()) && Number(valor) > 0;
+
 const normalizarRolContrato = (rol) => {
   if (!rol) return '';
   return String(rol)
@@ -27,7 +29,7 @@ const esGerenteDiseno = (rolNormalizado) => {
   if (!rolNormalizado) return false;
   return rolNormalizado === 'gerente de diseno'
     || rolNormalizado === 'gerente diseno'
-    || (rolNormalizado.includes('gerente') && (rolNormalizado.includes('diseno') || rolNormalizado.includes('disea o')));
+    || (rolNormalizado.includes('gerente') && rolNormalizado.includes('diseno'));
 };
 
 async function enviarCorreoRechazoDireccion(idContrato, comentarioRechazo) {
@@ -145,15 +147,18 @@ async function enviarCorreoRechazoDireccion(idContrato, comentarioRechazo) {
   }
 }
 
-router.post('/', upload.single('pdfFile'), async (req, res) => {
-    const userRol = req.headers['x-user-rol'];
+router.post('/', verificarToken, upload.single('pdfFile'), async (req, res) => {
+    const usuarioSesion = req.usuario || {};
+    const userRol = usuarioSesion.rol || req.headers['x-user-rol'];
     const rolNormalizado = normalizarRolContrato(userRol);
 
     const pdfFile = req.file;
 
     const limpiarArchivoTemporal = () => {
         if (pdfFile && pdfFile.path && fs.existsSync(pdfFile.path)) {
-            fs.unlinkSync(pdfFile.path);
+            try {
+                fs.unlinkSync(pdfFile.path);
+            } catch (e) {}
         }
     };
 
@@ -185,6 +190,14 @@ router.post('/', upload.single('pdfFile'), async (req, res) => {
         total_amount
     } = req.body;
 
+    if (!id_project || !contract_key || !supplier) {
+        limpiarArchivoTemporal();
+        return res.status(400).json({
+            success: false,
+            error: "⚠️ El proyecto, clave de contrato y proveedor son obligatorios."
+        });
+    }
+
     let urlDriveContrato = null;
 
     try {
@@ -199,8 +212,7 @@ router.post('/', upload.single('pdfFile'), async (req, res) => {
         console.error("❌ Error al subir PDF del contrato a Google Drive:", errDrive.message);
         return res.status(500).json({
             success: false,
-            error: "Fallo al almacenar el PDF del contrato en Google Drive.",
-            details: errDrive.message
+            error: "Fallo al almacenar el PDF del contrato en Google Drive."
         });
     }
 
@@ -211,12 +223,14 @@ router.post('/', upload.single('pdfFile'), async (req, res) => {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pendiente')
         `;
 
+        const empleadoAsignado = id_employee || usuarioSesion.id_employee || null;
+
         const [resultado] = await pool.query(sql, [
             id_project,
             id_project_category || null, 
-            contract_key,
-            supplier,
-            id_employee || null,
+            String(contract_key).trim(),
+            String(supplier).trim(),
+            empleadoAsignado,
             Concept || null, 
             start_date || null,
             end_date || null,
@@ -234,8 +248,7 @@ router.post('/', upload.single('pdfFile'), async (req, res) => {
         console.error("❌ Error en MySQL al insertar contrato:", error);
         res.status(500).json({ 
             success: false, 
-            error: "No se pudo guardar el registro en la base de datos.",
-            details: error.message 
+            error: "No se pudo guardar el registro en la base de datos."
         });
     } finally {
         limpiarArchivoTemporal();
@@ -337,6 +350,10 @@ router.get('/', verificarToken, async (req, res) => {
 
 router.put('/:id/actualizar-control', verificarToken, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de contrato no válido." });
+    }
+
     const usuarioSesion = req.usuario;
     const userRol = normalizarRolContrato(usuarioSesion && usuarioSesion.rol);
 
@@ -443,13 +460,13 @@ router.put('/:id/actualizar-control', verificarToken, async (req, res) => {
         ]);
 
         if (fueRechazadoPorDireccion) {
-            enviarCorreoRechazoDireccion(id, comentarioDireccionValido);
+            await enviarCorreoRechazoDireccion(id, comentarioDireccionValido);
         }
 
         if (montoAnterior !== nuevoTotal) {
             const clave = datosActuales.contract_key || `ID #${id}`;
             const targetGroupJid = datosActuales.whatsapp_group_jid;
-            notificarModificacionContrato(clave, targetGroupJid, {
+            await notificarModificacionContrato(clave, targetGroupJid, {
                 tipo: 'monto',
                 valorAnterior: montoAnterior,
                 valorNuevo: nuevoTotal
@@ -465,6 +482,10 @@ router.put('/:id/actualizar-control', verificarToken, async (req, res) => {
 
 router.put('/:id/actualizar-url', verificarToken, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ success: false, error: "Identificador de contrato no válido." });
+    }
+
     const usuarioSesion = req.usuario;
     const { contract_file_url } = req.body;
 
@@ -518,7 +539,7 @@ router.put('/:id/actualizar-url', verificarToken, async (req, res) => {
         if (urlAnterior !== urlLimpia) {
             const clave = contratoPrevio[0].contract_key || `ID #${id}`;
             const targetGroupJid = contratoPrevio[0].whatsapp_group_jid;
-            notificarModificacionContrato(clave, targetGroupJid, {
+            await notificarModificacionContrato(clave, targetGroupJid, {
                 tipo: 'enlace'
             });
         }
@@ -530,8 +551,12 @@ router.put('/:id/actualizar-url', verificarToken, async (req, res) => {
     }
 });
 
-router.get('/:id/saldo', async (req, res) => {
+router.get('/:id/saldo', verificarToken, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de contrato no válido." });
+    }
+
     try {
         const [contrato] = await pool.query(
             `SELECT id_contract, total_amount FROM contracts WHERE id_contract = ?`, 
@@ -562,6 +587,10 @@ router.get('/:id/saldo', async (req, res) => {
 
 router.delete('/:id', verificarToken, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ success: false, error: "Identificador de contrato no válido." });
+    }
+
     const usuarioSesion = req.usuario;
 
     const userRol = normalizarRolContrato(usuarioSesion && usuarioSesion.rol);
@@ -612,8 +641,7 @@ router.delete('/:id', verificarToken, async (req, res) => {
         console.error("❌ Error al eliminar contrato:", error);
         return res.status(500).json({ 
             success: false, 
-            error: "Error interno del servidor al intentar borrar el contrato.",
-            details: error.message 
+            error: "Error interno del servidor al intentar borrar el contrato."
         });
     }
 });

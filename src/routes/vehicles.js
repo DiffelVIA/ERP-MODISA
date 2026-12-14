@@ -13,6 +13,8 @@ const {
 
 const ID_CARPETA_DRIVE_CAMIONETAS_USO = process.env.DRIVE_FOLDER_CAMIONETAS_USO_ID || '13kiySRnXEuU409n6k65u5HGzpOff9IhS';
 
+const esIdEnteroPositivo = (valor) => /^\d+$/.test(String(valor || '').trim()) && Number(valor) > 0;
+
 const rolesAdminFlotilla = [
     'director operativo',
     'director general',
@@ -97,8 +99,11 @@ router.post('/unidades', verificarToken, verificarRol(rolesAdminFlotilla), async
         return res.status(400).json({ error: 'El nombre de unidad, placas y modelo son obligatorios.' });
     }
     try {
-        const capacidad = parseFloat(tank_capacity_liters) || 80;
-        const odometro = parseInt(current_odometer, 10) || 0;
+        const capacidad = tank_capacity_liters !== undefined && tank_capacity_liters !== '' ? parseFloat(tank_capacity_liters) : 80;
+        const odometro = current_odometer !== undefined && current_odometer !== '' ? parseInt(current_odometer, 10) : 0;
+        if (!Number.isFinite(capacidad) || capacidad <= 0 || isNaN(odometro) || odometro < 0) {
+            return res.status(400).json({ error: 'La capacidad de tanque y el odómetro deben ser valores numéricos válidos.' });
+        }
         const [result] = await pool.query(
             `INSERT INTO vehicles (unit_name, plate, brand_model, tank_capacity_liters, current_odometer)
              VALUES (?, ?, ?, ?, ?)`,
@@ -116,13 +121,19 @@ router.post('/unidades', verificarToken, verificarRol(rolesAdminFlotilla), async
 
 router.put('/unidades/:id', verificarToken, verificarRol(rolesAdminFlotilla), async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: 'Identificador de camioneta no válido.' });
+    }
     const { unit_name, plate, brand_model, tank_capacity_liters, current_odometer, status } = req.body;
     if (!unit_name || !plate || !brand_model) {
         return res.status(400).json({ error: 'Nombre, placas y modelo son campos obligatorios.' });
     }
     try {
-        const capacidad = parseFloat(tank_capacity_liters) || 80;
-        const odometro = parseInt(current_odometer, 10) || 0;
+        const capacidad = tank_capacity_liters !== undefined && tank_capacity_liters !== '' ? parseFloat(tank_capacity_liters) : 80;
+        const odometro = current_odometer !== undefined && current_odometer !== '' ? parseInt(current_odometer, 10) : 0;
+        if (!Number.isFinite(capacidad) || capacidad <= 0 || isNaN(odometro) || odometro < 0) {
+            return res.status(400).json({ error: 'La capacidad de tanque y el odómetro deben ser valores numéricos válidos.' });
+        }
         const estadoValido = ['Disponible', 'En uso', 'Mantenimiento'].includes(status) ? status : 'Disponible';
 
         const limpiarAsignacion = estadoValido !== 'En uso';
@@ -145,6 +156,9 @@ router.put('/unidades/:id', verificarToken, verificarRol(rolesAdminFlotilla), as
         }
         res.json({ success: true, message: 'Datos de la unidad actualizados.' });
     } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ error: 'Ya existe otra unidad registrada con esas placas.' });
+        }
         console.error('❌ Error al actualizar unidad:', error);
         res.status(500).json({ error: 'Error al actualizar la unidad.' });
     }
@@ -202,7 +216,7 @@ router.post(
         }
 
         const idVehiculoNum = parseInt(id_vehicle, 10);
-        if (isNaN(idVehiculoNum) || idVehiculoNum <= 0 || !log_type || !odometer_reading || !fuel_level) {
+        if (isNaN(idVehiculoNum) || idVehiculoNum <= 0 || !log_type || odometer_reading === undefined || odometer_reading === '' || !fuel_level) {
             limpiarArchivosTemporales(req.files);
             return res.status(400).json({ error: 'Completa todos los campos obligatorios de la bitácora.' });
         }
@@ -314,6 +328,7 @@ router.post(
             transaccionActiva = false;
             limpiarArchivosTemporales(req.files);
 
+            let notificacionEnviada = false;
             try {
                 const [empRows] = await pool.query(
                     `SELECT CONCAT(name, ' ', last_name) AS nombre FROM employees WHERE id_employee = ?`,
@@ -336,13 +351,15 @@ router.post(
                     ].join('\n');
                 }
 
-                await notificarAlertaFlotilla(textoNotificacion);
+                const respWa = await notificarAlertaFlotilla(textoNotificacion);
+                notificacionEnviada = Boolean(respWa && respWa.success);
             } catch (errWa) {
                 console.error('⚠️ Error al preparar notificación en tiempo real de flotilla:', errWa.message);
             }
 
             res.status(201).json({
                 success: true,
+                notificacionEnviada,
                 message: 'Movimiento de bitácora registrado con éxito y respaldo fotográfico guardado.'
             });
         } catch (error) {

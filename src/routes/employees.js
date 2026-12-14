@@ -8,11 +8,14 @@ const ExcelJS = require('exceljs');
 const rolesPermitidos = [
     'director operativo',
     'gerente administración',
+    'gerente administracion',
     'subdirector de obra',
     'compras'
 ]
 
 const { verificarToken } = require('../middlewares/authMiddleware');
+
+const esIdEnteroPositivo = (valor) => /^\d+$/.test(String(valor || '').trim()) && Number(valor) > 0;
 
 const validarRolJWT = (req, res, next) => {
     if (!req.usuario || !req.usuario.rol) {
@@ -82,6 +85,9 @@ function obtenerCicloVacacional(hireDate) {
 
 router.get('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de empleado no válido." });
+    }
     try {
         const [empRows] = await pool.query("SELECT hire_date FROM employees WHERE id_employee = ?", [id]);
         if (empRows.length === 0) {
@@ -99,7 +105,7 @@ router.get('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) =>
 
         const diasTomadosCicloActual = vacRows
             .filter(v => new Date(v.fecha_inicio) >= new Date(inicioCiclo))
-            .reduce((acc, curr) => acc + curr.dias_tomados, 0);
+            .reduce((acc, curr) => acc + (Number(curr.dias_tomados) || 0), 0);
 
         const diasRestantes = diasLey - diasTomadosCicloActual;
 
@@ -178,16 +184,28 @@ router.get('/exportar-excel', verificarToken, validarRolJWT, async (req, res) =>
 
 router.post('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de empleado no válido." });
+    }
     const { fecha_inicio, fecha_fin, dias_tomados } = req.body;
 
-    if (!fecha_inicio || !fecha_fin || !dias_tomados) {
+    if (!fecha_inicio || !fecha_fin || dias_tomados === undefined || dias_tomados === null || dias_tomados === '') {
         return res.status(400).json({ error: "Todos los campos de fecha y días son obligatorios." });
+    }
+
+    const diasNum = Number(dias_tomados);
+    if (!Number.isFinite(diasNum) || diasNum <= 0) {
+        return res.status(400).json({ error: "Los días tomados deben ser un número mayor a cero." });
+    }
+
+    if (String(fecha_fin) < String(fecha_inicio)) {
+        return res.status(400).json({ error: "La fecha de fin no puede ser anterior a la fecha de inicio." });
     }
 
     try {
         await pool.query(
             "INSERT INTO vacaciones (id_employee, fecha_inicio, fecha_fin, dias_tomados) VALUES (?, ?, ?, ?)",
-            [id, fecha_inicio, fecha_fin, dias_tomados]
+            [id, fecha_inicio, fecha_fin, diasNum]
         );
 
         res.json({ mensaje: "Registro de vacaciones guardado correctamente." });
@@ -199,6 +217,9 @@ router.post('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) =
 
 router.delete('/vacaciones/:id_vacacion', verificarToken, validarRolJWT, async (req, res) => {
     const { id_vacacion } = req.params;
+    if (!esIdEnteroPositivo(id_vacacion)) {
+        return res.status(400).json({ error: "Identificador de vacación no válido." });
+    }
     try {
         await pool.query("DELETE FROM vacaciones WHERE id_vacacion = ?", [id_vacacion]);
         res.json({ success: true, message: "Registro de vacaciones eliminado." });
@@ -207,7 +228,6 @@ router.delete('/vacaciones/:id_vacacion', verificarToken, validarRolJWT, async (
         res.status(500).json({ error: "Error al borrar el registro." });
     }
 });
-
 
 router.get('/gestion', verificarToken, validarRolJWT, async (req, res) => {
     try {
@@ -265,7 +285,14 @@ router.post('/', verificarToken, validarRolJWT, async (req, res) => {
 
 router.put('/:id', verificarToken, validarRolJWT, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de empleado no válido." });
+    }
     const { name, last_name, email, phone, job_title, department, hire_date, sueldo } = req.body;
+
+    if (!name || !last_name || !email || !job_title) {
+        return res.status(400).json({ error: "⚠️ Por favor completa todos los campos obligatorios." });
+    }
 
     try {
         const sueldoParseado = sueldo !== undefined && sueldo !== null && sueldo !== '' ? parseFloat(sueldo) : 0;
@@ -276,12 +303,12 @@ router.put('/:id', verificarToken, validarRolJWT, async (req, res) => {
             WHERE id_employee = ?
         `;
         const [result] = await pool.query(sql, [
-            name, 
-            last_name, 
-            email, 
-            phone || null, 
-            job_title, 
-            department || null, 
+            String(name).trim(), 
+            String(last_name).trim(), 
+            String(email).trim().toLowerCase(), 
+            phone ? String(phone).trim() : null, 
+            String(job_title).trim(), 
+            department ? String(department).trim() : null, 
             hire_date || null, 
             isNaN(sueldoParseado) ? 0 : sueldoParseado,
             id
@@ -294,12 +321,18 @@ router.put('/:id', verificarToken, validarRolJWT, async (req, res) => {
         res.json({ success: true, message: "Empleado actualizado correctamente." });
     } catch (error) {
         console.error('❌ Error al actualizar empleado:', error);
+        if (error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ error: "⚠️ El correo electrónico ingresado ya pertenece a otro usuario." });
+        }
         res.status(500).json({ error: "Error al actualizar los datos del empleado." });
     }
 });
 
 router.delete('/:id', verificarToken, validarRolJWT, async (req, res) => {
     const { id } = req.params;
+    if (!esIdEnteroPositivo(id)) {
+        return res.status(400).json({ error: "Identificador de empleado no válido." });
+    }
 
     try {
         const [result] = await pool.query("DELETE FROM employees WHERE id_employee = ?", [id]);

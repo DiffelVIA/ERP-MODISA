@@ -4,7 +4,7 @@ const cors = require('cors');
 const path = require('path');
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const {
@@ -38,8 +38,8 @@ app.use('/api/auth', authRouter);
 app.use('/api/proyectos', projectsRouter);
 app.use('/api/projects-report', (req, res, next) => {
   req.url = '/report' + req.url;
-  projectsRouter(req, res, next);
-});
+  next();
+}, projectsRouter);
 
 app.use('/api/empleados', employeesRouter);
 app.use('/api/materiales', materialesRouter);
@@ -171,15 +171,19 @@ app.listen(PORT, () => {
           const diasHabiles = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
           if (diasHabiles.includes(diaSemana) && hora === 9 && minuto === 0) {
               if (ultimaEjecucionMatutinaFlotilla !== fechaClave) {
-                  ultimaEjecucionMatutinaFlotilla = fechaClave;
-                  await notificarEstatusMatutinoFlotilla();
+                  const resMatutino = await notificarEstatusMatutinoFlotilla();
+                  if (resMatutino && resMatutino.success !== false) {
+                      ultimaEjecucionMatutinaFlotilla = fechaClave;
+                  }
               }
           }
 
           if (diaSemana === 'Fri' && hora === 20 && minuto === 0) {
               if (ultimaEjecucionCierreViernesFlotilla !== fechaClave) {
-                  ultimaEjecucionCierreViernesFlotilla = fechaClave;
-                  await verificarYNotificarFlotillaSinResguardo();
+                  const resCierre = await verificarYNotificarFlotillaSinResguardo();
+                  if (resCierre && resCierre.success !== false) {
+                      ultimaEjecucionCierreViernesFlotilla = fechaClave;
+                  }
               }
           }
       } catch (err) {

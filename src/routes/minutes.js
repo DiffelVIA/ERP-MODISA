@@ -5,6 +5,15 @@ const pool = require('../config/db');
 const { verificarToken } = require('../middlewares/authMiddleware');
 const { notificarNuevasMinutas, notificarMinutasAplazadas } = require('../services/whatsapp');
 
+const obtenerFechaHoyMexico = () => {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Mexico_City',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date());
+};
+
 const normalizarFechaSQL = (valorFecha, fechaRespaldo = null) => {
   if (!valorFecha) return fechaRespaldo;
 
@@ -31,11 +40,7 @@ const normalizarFechaSQL = (valorFecha, fechaRespaldo = null) => {
 
 router.get('/tabla_minutas', verificarToken, async (req, res) => {
   try {
-    const fechaActual = new Date();
-    const anio = fechaActual.getFullYear();
-    const mes = String(fechaActual.getMonth() + 1).padStart(2, '0');
-    const dia = String(fechaActual.getDate()).padStart(2, '0');
-    const hoyFormateado = `${anio}-${mes}-${dia}`;
+    const hoyFormateado = obtenerFechaHoyMexico();
 
     await pool.query(`
       UPDATE minutas 
@@ -45,8 +50,8 @@ router.get('/tabla_minutas', verificarToken, async (req, res) => {
 
     await pool.query(`
       DELETE FROM minutas 
-      WHERE estado = 'completada' AND fecha < NOW() - INTERVAL 5 WEEK
-    `);
+      WHERE estado = 'completada' AND fecha < DATE_SUB(?, INTERVAL 5 WEEK)
+    `, [hoyFormateado]);
 
     const querySQL = `
       SELECT id, proyecto, avance, responsable, semana, fecha, descripcion, estado, comentarioDirector 
@@ -63,7 +68,7 @@ router.get('/tabla_minutas', verificarToken, async (req, res) => {
 
   } catch (error) {
     console.error('Error crítico dentro de GET /api/tabla_minutas:', error);
-    res.status(500).json({ error: 'Error interno del servidor al procesar minutas', detalle: error.message });
+    res.status(500).json({ error: 'Error interno del servidor al procesar minutas' });
   }
 });
 
@@ -112,13 +117,19 @@ router.post('/tabla_minutas', verificarToken, async (req, res, next) => {
   const listaMinutas = Array.isArray(minutas) ? minutas : [minutas];
   const minutasRecienCreadas = [];
   const minutasAplazadas = [];
-  const hoyIso = new Date().toISOString().split('T')[0];
+  const hoyIso = obtenerFechaHoyMexico();
+
+  const connection = await pool.getConnection();
+  let transaccionActiva = false;
 
   try {
+    await connection.beginTransaction();
+    transaccionActiva = true;
+
     for (const item of listaMinutas) {
       if (!item || !item.id) continue;
 
-      const [registroPrevio] = await pool.query(
+      const [registroPrevio] = await connection.query(
         'SELECT proyecto, responsable, descripcion, avance, fecha, semana, estado, comentarioDirector, aviso_vencimiento_enviado, ultima_notificacion_wa FROM minutas WHERE id = ?', 
         [item.id]
       );
@@ -165,8 +176,7 @@ router.post('/tabla_minutas', verificarToken, async (req, res, next) => {
 
         if (estadoFinal === 'completada' && datosOriginales.estado !== 'completada') {
           const fechaLimiteOriginal = new Date(`${fechaOriginalStr}T00:00:00`);
-          const fechaCompletadoHoy = new Date();
-          fechaCompletadoHoy.setHours(0, 0, 0, 0);
+          const fechaCompletadoHoy = new Date(`${hoyIso}T00:00:00`);
 
           if (!isNaN(fechaLimiteOriginal.getTime()) && fechaCompletadoHoy > fechaLimiteOriginal) {
             const diferenciaMilisegundos = fechaCompletadoHoy.getTime() - fechaLimiteOriginal.getTime();
@@ -187,7 +197,7 @@ router.post('/tabla_minutas', verificarToken, async (req, res, next) => {
         if (item.semana !== undefined && item.semana !== null && !isNaN(Number(item.semana)) && Number(item.semana) !== 0) {
           semanaOriginal = Number(item.semana);
         } else {
-          const fechaHoy = new Date();
+          const fechaHoy = new Date(`${hoyIso}T00:00:00`);
           const primeraFechaAnio = new Date(fechaHoy.getFullYear(), 0, 1);
           const diasPasados = Math.floor((fechaHoy - primeraFechaAnio) / (1000 * 60 * 60 * 24));
           semanaOriginal = Math.ceil((diasPasados + primeraFechaAnio.getDay() + 1) / 7);
@@ -232,7 +242,7 @@ router.post('/tabla_minutas', verificarToken, async (req, res, next) => {
         ultimaNotificacionWa
       ];
 
-      await pool.query(querySQL, valoresControlados);
+      await connection.query(querySQL, valoresControlados);
 
       if (esRegistroNuevo && String(estadoFinal).toLowerCase() !== 'completada') {
         minutasRecienCreadas.push({
@@ -255,32 +265,38 @@ router.post('/tabla_minutas', verificarToken, async (req, res, next) => {
       }
     }
 
+    await connection.commit();
+    transaccionActiva = false;
+
     if (minutasRecienCreadas.length > 0) {
-      notificarNuevasMinutas(minutasRecienCreadas).catch(err => {
+      await notificarNuevasMinutas(minutasRecienCreadas).catch(err => {
         console.error('❌ Error en notificación asíncrona de minutas nuevas:', err.message);
       });
     }
 
     if (minutasAplazadas.length > 0) {
-      notificarMinutasAplazadas(minutasAplazadas).catch(err => {
+      await notificarMinutasAplazadas(minutasAplazadas).catch(err => {
         console.error('❌ Error en notificación asíncrona de minutas aplazadas:', err.message);
       });
     }
 
     res.json({ mensaje: 'Minutas sincronizadas con éxito en Aiven' });
   } catch (error) {
+    if (transaccionActiva) {
+      try {
+        await connection.rollback();
+      } catch (e) {}
+    }
     console.error('Error en el guardado de minutas', error);
-    res.status(500).json({ error: 'Error al traer minutas de las bases de datos', detalle: error.message });
+    res.status(500).json({ error: 'Error al traer minutas de las bases de datos' });
+  } finally {
+    connection.release();
   }
 });
 
 router.get('/notificaciones/minutas-resumen', verificarToken, async (req, res) => {
   try {
-    const fechaActual = new Date();
-    const anio = fechaActual.getFullYear();
-    const mes = String(fechaActual.getMonth() + 1).padStart(2, '0');
-    const dia = String(fechaActual.getDate()).padStart(2, '0');
-    const hoyFormateado = `${anio}-${mes}-${dia}`;
+    const hoyFormateado = obtenerFechaHoyMexico();
 
     await pool.query(`
       UPDATE minutas 

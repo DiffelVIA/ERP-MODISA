@@ -223,13 +223,14 @@ const obtenerJidGrupoFlotilla = () => {
 
 const notificarModificacionContrato = async (contractKey, targetGroupJid, detalleCambio = null) => {
     try {
-        if (!sock || !whatsappConectado) {
-            console.warn('⚠️ WhatsApp no está conectado.');
-            return;
-        }
         if (!targetGroupJid) {
             console.warn(`⚠️ No hay un grupo de WhatsApp asociado para el contrato/proyecto: ${contractKey}`);
-            return;
+            return { success: false, message: 'No hay grupo de WhatsApp asociado.' };
+        }
+        const listo = await esperarConexionWhatsApp(15000);
+        if (!listo) {
+            console.warn('⚠️ WhatsApp no está conectado.');
+            return { success: false, message: 'WhatsApp no está conectado.' };
         }
 
         const claveLimpia = sanearTextoWhatsApp(contractKey, 80) || 'Sin clave';
@@ -246,8 +247,10 @@ const notificarModificacionContrato = async (contractKey, targetGroupJid, detall
         const mensaje = `El Contrato (${claveLimpia}) ha sido modificado, está pendiente de autorización y firma.${detalleTexto}`;
         await sock.sendMessage(targetGroupJid, { text: mensaje });
         console.log(`📲 Notificación enviada al grupo ${targetGroupJid} para contrato: ${claveLimpia}`);
+        return { success: true, message: 'Notificación de contrato enviada.' };
     } catch (error) {
         console.error('❌ Error al enviar notificación por WhatsApp:', error.message);
+        return { success: false, message: error.message };
     }
 };
 
