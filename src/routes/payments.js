@@ -157,8 +157,6 @@ router.post('/', upload.any(), async (req, res) => {
         const montoTotal = listaConceptos.reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
         const correoDestino = process.env.RESPONSABLE_PAGOS_EMAIL || process.env.GMAIL_USER;
 
-        const MailComposer = require('nodemailer/lib/mail-composer');
-
         const adjuntos = [];
         if (excelFile) {
           let bufferExcel = null;
