@@ -6,6 +6,9 @@ const pool = require('../config/db');
 const upload = require('../middlewares/uploads');
 const { subirArchivoADrive } = require('../services/drive');
 const { gmail } = require('../config/google');
+const { verificarToken, verificarRol } = require('../middlewares/authMiddleware.js');
+
+router.use(verificarToken);
 
 router.post('/', upload.any(), async (req, res) => {
   const { id_project, id_employee, request_date, fiscal_week, payment_type, payment_method, conceptos } = req.body;
@@ -299,7 +302,7 @@ router.get('/', async (req, res) => {
     }
 });
 
-router.put('/:id/monto-pagado', async (req, res) => {
+router.put('/:id/monto-pagado', verificarRol(['compras', 'gerente administracion']), async (req, res) => {
     try {
         const idPaymentDetail = req.params.id;
         const { monto_pagado, compras_comment } = req.body;
