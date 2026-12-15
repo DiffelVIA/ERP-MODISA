@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const { gmail, oauth2Client, SCOPES } = require('../config/google');
+const { verificarToken} = require('../middlewares/authMiddleware');
 
 function obtenerJwtSecret() {
   if (!process.env.JWT_SECRET) {
@@ -168,9 +169,10 @@ router.post('/login', async (req, res) => {
   }
 });
 
-router.put('/update-password', async (req, res) => {
-  const { correo, nuevaContrasena } = req.body || {};
-  if (typeof correo !== 'string' || typeof nuevaContrasena !== 'string' || !correo.trim() || !nuevaContrasena.trim()) {
+router.put('/update-password', verificarToken, async (req, res) => {
+  const { nuevaContrasena } = req.body || {};
+  const idEmpleado = req.usuario?.id_employee;
+  if (typeof nuevaContrasena !== 'string' || !nuevaContrasena.trim()) {
     return res.status(400).json({ error: 'Datos de actualización inválidos.' });
   }
 
@@ -178,13 +180,13 @@ router.put('/update-password', async (req, res) => {
     const jwtSecret = obtenerJwtSecret();
     const hashContrasena = await bcrypt.hash(nuevaContrasena.trim(), 10);
     await pool.query(
-      'UPDATE employees SET password = ?, first_entry = 0 WHERE email = ?',
-      [hashContrasena, correo.trim()]
+      'UPDATE employees SET password = ?, first_entry = 0 WHERE id_employee = ?',
+      [hashContrasena, idEmpleado]
     );
     
     const [usuarios] = await pool.query(
-      'SELECT id_employee, name, job_title FROM employees WHERE email = ?', 
-      [correo.trim()]
+      'SELECT id_employee, name, job_title FROM employees WHERE id_employee = ?', 
+      [idEmpleado]
     );
 
     if (usuarios.length === 0) {

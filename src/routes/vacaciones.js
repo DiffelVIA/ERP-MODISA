@@ -124,8 +124,10 @@ async function depurarVacacionesRechazadas() {
   }
 }
 
-setInterval(depurarVacacionesRechazadas, 24 * 60 * 60 * 1000);
-setTimeout(depurarVacacionesRechazadas, 5000);
+if (process.env.MODO_LOCAL !== 'true') {
+  setInterval(depurarVacacionesRechazadas, 24 * 60 * 60 * 1000);
+  setTimeout(depurarVacacionesRechazadas, 5000);
+}
 
 // GET / con campos de doble aprobación y fecha de solicitud
 router.get('/', verificarToken, async (req, res) => {

@@ -2,6 +2,7 @@
     const API_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' ? 'http://localhost:3000/api' : 'https://erp-modisa.onrender.com/api';
 
     let usuarioActual = "";
+    let tokenPrimerIngreso = "";
 
     const formLogin = document.querySelector('#login form');
     const inputUsuario = document.getElementById('usuario');
@@ -41,6 +42,7 @@
             usuarioActual = correoVal;
 
             if (datos.primerIngreso) {
+                tokenPrimerIngreso = datos.token;
                 contenedorLogin.style.display = "none";
                 contenedorCambio.style.display = "block";
             } else {
@@ -83,8 +85,8 @@
         try {
             const respuesta = await fetch(`${API_URL}/auth/update-password`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ correo: usuarioActual, nuevaContrasena: nuevaVal })
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${tokenPrimerIngreso}` },
+                body: JSON.stringify({ nuevaContrasena: nuevaVal })
             });
 
             const datos = await respuesta.json();
