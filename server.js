@@ -71,9 +71,14 @@ app.use((err, req, res, next) => {
   });
 });
 
+const MODO_LOCAL = process.env.MODO_LOCAL === 'true';
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en el puerto ${PORT}`);
+  if (MODO_LOCAL) {
+    console.log('MODO_LOCAL activo: Whatsapp y tareas programadas desactivadas');
+    return;
+  }
   iniciarWhatsApp();
 
   const PROGRAMAR_HORA = 8;
