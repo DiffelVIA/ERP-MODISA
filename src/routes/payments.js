@@ -62,6 +62,14 @@ router.post('/', upload.any(), async (req, res) => {
 
     for (let i = 0; i < listaConceptos.length; i++) {
       const item = listaConceptos[i];
+      const montoItem = parseFloat(item.amount);
+      if (!Number.isFinite(montoItem) || montoItem <= 0) {
+        await connection.rollback();
+        limpiarArchivosTemporales();
+        return res.status(400).json({
+          error: `El concepto #${i + 1} tiene un monto inválido. Debe ser un número mayor a 0.`
+        });
+      }
       const comentarioLimpiado = item.commentary || item.comment || item.comentario || null;
       let ticketUrlDetalle = null;
 
@@ -121,7 +129,7 @@ router.post('/', upload.any(), async (req, res) => {
         item.payment_method || payment_method,
         item.provider_name || item.provider || null, 
         item.concept_description || item.concept || null, 
-        item.amount, 
+        montoItem, 
         comentarioLimpiado,
         ticketUrlDetalle
       ]);
@@ -310,7 +318,10 @@ router.put('/:id/monto-pagado', verificarRol(['compras', 'gerente administracion
         }
 
         if (monto_pagado !== undefined) {
-            const nuevoMonto = parseFloat(monto_pagado) || 0;
+            const nuevoMonto = parseFloat(monto_pagado);
+            if (!Number.isFinite(nuevoMonto) || nuevoMonto < 0) {
+              return res.status(400).json({ error: "El monto pagado debe ser un número igual o mayor a 0."});
+            }
 
             const [contratoInfo] = await pool.query(
                 `SELECT c.firma, c.estado_costos, c.status_direccion, c.start_date 
@@ -321,7 +332,7 @@ router.put('/:id/monto-pagado', verificarRol(['compras', 'gerente administracion
                 [idPaymentDetail]
             );
 
-            if (contratoInfo.length > 0 && contratoInfo[0].start_date) {
+            if (contratoInfo.length > 0) {
                 const firma = contratoInfo[0].firma ? contratoInfo[0].firma.trim().toLowerCase() : 'pendiente';
                 const estadoCostos = contratoInfo[0].estado_costos ? contratoInfo[0].estado_costos.trim().toLowerCase() : 'pendiente';
                 const statusDireccion = contratoInfo[0].status_direccion ? contratoInfo[0].status_direccion.trim().toLowerCase() : 'pendiente';
@@ -353,6 +364,11 @@ router.put('/:id/monto-pagado', verificarRol(['compras', 'gerente administracion
 
             const montoTotalConcepto = parseFloat(detalle[0].amount) || 0;
             const idOrdenCabecera = detalle[0].id_payment_order;
+            if (nuevoMonto > montoTotalConcepto) {
+              return res.status(400).json({
+                error: `El monto pagado ($${nuevoMonto.toLocaleString('es-MX')}) no puede ser mayor al monto solicitado ($${montoTotalConcepto.toLocaleString('es-MX')}).`
+              });
+            }
 
             let nuevoStatus = 'Pendiente';
             if (montoTotalConcepto > 0 && nuevoMonto >= (montoTotalConcepto - 0.01)) {
