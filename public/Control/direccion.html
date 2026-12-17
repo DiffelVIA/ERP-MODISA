@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dirección Operativa - MODISA</title>
+  <script src="/timeout.js"></script>
+  <link rel="icon" type="image/x-icon" href="/img/MODISA-favicon.ico">
+  <link rel="stylesheet" href="/css/variables.css">
+  <link rel="stylesheet" href="/css/layout.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/direccion.css">
+</head>
+
+<body>
+  <header id="header">
+    <div>
+      <img src="/img/logo.png" alt="logo" id="logo">
+    </div>
+    <nav>
+      <ul>
+        <li><a href="../principal.html?panel=residentes">Volver a Panel Empleados</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="main-tabla">
+    <h1 id="tituloDireccion">Dirección Operativa</h1>
+
+    <div class="contenedorFiltros dir-barra">
+      <div class="dir-pestanas" role="tablist">
+        <button type="button" class="dir-pestana activa" data-vista="incidencias">⚠️ Incidencias</button>
+        <button type="button" class="dir-pestana" data-vista="permisos">📄 Permisos especiales</button>
+        <button type="button" class="dir-pestana solo-director panel-oculto" data-vista="tiempos">⏱️ Tiempos de respuesta</button>
+      </div>
+      <div class="dir-acciones solo-director panel-oculto">
+        <button type="button" class="btn" data-action="nueva-incidencia">➕ Registrar incidencia</button>
+        <button type="button" class="btn" data-action="nuevo-permiso">➕ Registrar permiso</button>
+        <button type="button" class="btn" data-action="exportar">📥 Exportar a Excel</button>
+      </div>
+    </div>
+
+    <!-- INCIDENCIAS -->
+    <section id="vista-incidencias" class="dir-vista">
+      <div class="dir-tarjetas" id="resumenIncidencias"></div>
+      <div class="tabla dir-tabla">
+        <table>
+          <thead>
+            <tr>
+              <th class="col-empleado">Empleado</th>
+              <th>Fecha</th>
+              <th>Tipo</th>
+              <th class="col-larga">Descripción</th>
+              <th>Origen</th>
+              <th>Estado</th>
+              <th class="col-larga">Justificación</th>
+              <th class="col-larga">Comentario Dirección</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="cuerpoIncidencias">
+            <tr><td colspan="9" class="tabla-vacia">Cargando incidencias...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PERMISOS ESPECIALES -->
+    <section id="vista-permisos" class="dir-vista panel-oculto">
+      <div class="tabla dir-tabla">
+        <table>
+          <thead>
+            <tr>
+              <th class="col-empleado">Empleado</th>
+              <th>Tipo</th>
+              <th>Inicio</th>
+              <th>Fin</th>
+              <th>Días hábiles</th>
+              <th>Folio</th>
+              <th class="col-larga">Comentarios</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="cuerpoPermisos">
+            <tr><td colspan="8" class="tabla-vacia">Cargando permisos...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TIEMPOS DE RESPUESTA (solo Dirección) -->
+    <section id="vista-tiempos" class="dir-vista panel-oculto">
+      <p class="dir-nota">Días hábiles que tarda cada quien en responder una solicitud de vacaciones. Se mide desde hoy en adelante con la bitácora de eventos.</p>
+      <div class="dir-tarjetas" id="resumenTiempos"></div>
+      <h2 class="dir-subtitulo">Jefes inmediatos</h2>
+      <div class="tabla dir-tabla dir-tabla-chica">
+        <table>
+          <thead><tr><th class="col-empleado">Jefe</th><th>Solicitudes</th><th>Promedio (días)</th><th>Mediana</th><th>Máximo</th></tr></thead>
+          <tbody id="cuerpoJefes"></tbody>
+        </table>
+      </div>
+      <h2 class="dir-subtitulo">Detalle por solicitud</h2>
+      <div class="tabla dir-tabla">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th class="col-empleado">Empleado</th><th>Solicitada</th>
+              <th>Jefe</th><th>Respondió jefe</th><th>Días jefe</th>
+              <th>Respondió director</th><th>Días director</th><th>Estado</th>
+            </tr>
+          </thead>
+          <tbody id="cuerpoTiempos"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL GENÉRICO -->
+  <div id="modalDireccion" class="modal-flotilla-fondo panel-oculto" role="dialog" aria-modal="true" aria-labelledby="modalTitulo">
+    <form class="modal-flotilla-caja dir-modal" id="formModal" novalidate>
+      <h2 id="modalTitulo"></h2>
+      <div id="modalCampos"></div>
+      <p class="error-msg panel-oculto" id="modalError" role="alert"></p>
+      <div class="modal-flotilla-acciones">
+        <button type="button" class="btn-regresar" id="modalCancelar">Cancelar</button>
+        <button type="submit" class="btn" id="guardar">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <footer id="footer">
+    <p>Módulo de Dirección Operativa MODISA ®</p>
+    <p>Incidencias, permisos especiales y tiempos de respuesta del personal. Solo la Dirección Operativa registra y corrige; cada empleado consulta lo suyo.</p>
+  </footer>
+
+  <script src="/authClient.js"></script>
+  <script type="module" src="./direccion_JS/direccion.js"></script>
+</body>
+</html>

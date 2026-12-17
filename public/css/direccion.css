@@ -1,0 +1,224 @@
+/* Módulo de Dirección: solo lo que no existe en components.css. Usa las variables corporativas. */
+
+.dir-barra {
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+/* Mismo selector de pestañas que Vacaciones (Vista Tabla / Vista Gantt) */
+.dir-pestanas {
+  display: flex;
+  background: #e2e8f0;
+  padding: 4px;
+  border-radius: 8px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dir-pestana {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  transition: all 0.2s;
+}
+
+.dir-pestana.activa {
+  background: #2563eb;
+  color: var(--blanco);
+}
+
+.dir-acciones {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dir-acciones .btn {
+  padding: 8px 18px;
+  margin-top: 0;
+}
+
+/* Tablas del módulo: más angostas que las de 12+ columnas */
+.dir-tabla table {
+  min-width: 1100px;
+  font-size: 12px;
+  table-layout: auto;
+}
+
+.dir-tabla td:nth-child(2),
+.dir-tabla td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.dir-tabla-chica table {
+  min-width: 600px;
+}
+
+.dir-tabla .col-empleado { width: 18%; }
+.dir-tabla .col-larga { width: 20%; }
+
+.dir-tabla td .btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  margin: 2px 2px 2px 0;
+}
+
+.dir-tabla tbody tr:hover {
+  cursor: default;
+}
+
+/* Estados */
+.dir-estado {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 11px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-hover);
+  color: var(--text-dark);
+}
+
+.dir-estado.propuesta { border-color: var(--amarillo--); background: #fefce8; }
+.dir-estado.confirmada { border-color: var(--red--); background: #fef2f2; color: #991b1b; }
+.dir-estado.descartada { border-color: var(--verde--); background: #ecfdf5; color: #065f46; }
+.dir-estado.alerta { border-color: var(--red--); background: #fef2f2; color: #991b1b; }
+
+/* Tarjetas de resumen (KPI) */
+.dir-tarjetas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 15px;
+}
+
+.dir-tarjeta {
+  background: var(--blanco);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 6px;
+  padding: 12px 14px;
+  box-shadow: 0 4px 15px var(--box-shadow--);
+}
+
+.dir-tarjeta.alerta { border-left-color: var(--red--); }
+.dir-tarjeta.ok { border-left-color: var(--verde--); }
+
+.dir-tarjeta .dir-tarjeta-valor {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--primary-color);
+}
+
+.dir-tarjeta .dir-tarjeta-etiqueta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.dir-subtitulo {
+  font-size: 18px;
+  color: var(--primary-color);
+  margin: 25px 0 0;
+}
+
+.dir-nota {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 0 0 12px;
+}
+
+/* Modal: mismo diseño que el de Flotilla (camionetas.css). Pendiente de unificar en la auditoría de CSS. */
+.modal-flotilla-fondo {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(6, 18, 30, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1000;
+}
+
+.modal-flotilla-caja {
+  background-color: var(--blanco);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  width: 100%;
+  max-width: 460px;
+  padding: 22px;
+  box-shadow: 0 10px 25px var(--box-shadow-2--);
+  box-sizing: border-box;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.modal-flotilla-caja h2 {
+  margin-top: 0;
+  margin-bottom: 16px;
+  font-size: 18px;
+  color: var(--primary-color);
+}
+
+.modal-flotilla-acciones {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+/* Formulario del modal */
+.dir-modal {
+  max-width: 520px;
+}
+
+.dir-modal label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dark);
+  margin: 10px 0 4px;
+}
+
+.dir-modal input,
+.dir-modal select,
+.dir-modal textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--bg-light);
+  color: var(--text-dark);
+}
+
+.dir-modal textarea {
+  min-height: 80px;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.dir-modal input:focus,
+.dir-modal select:focus,
+.dir-modal textarea:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+
+.dir-modal .dir-fila {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.dir-modal .modal-flotilla-acciones .btn-regresar {
+  margin-bottom: 0;
+}

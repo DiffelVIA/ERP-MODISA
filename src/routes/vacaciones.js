@@ -12,6 +12,7 @@ const {
   aniosCumplidos, diasPorLey, resumenPeriodo,
   esFechaValida, diasHabiles, sumarDias, decidirPeriodo
 } = require('../services/vacacionesLey');
+const { registrarEvento } = require('../services/eventos');
 
 // Reglamento de vacaciones: anticipación mínima en días naturales.
 // La regla solo aplica desde su fecha de vigencia (cuando ya se comunicó a todo el personal).
@@ -504,6 +505,11 @@ router.post('/', verificarToken, async (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, ?, 'pendiente', 'pendiente', 'pendiente')
     `, [idEmpleadoFinal, fecha_inicio, fecha_fin, diasTomadosFinal, decision.periodoAplica, observacionAdelanto]);
 
+    await registrarEvento({
+      modulo: 'vacaciones', idRegistro: insertResult.insertId, evento: 'solicitada',
+      idEmployee: idEmpleadoFinal, detalle: decision.periodoAplica ? 'adelanto' : null
+    }, connection);
+
     await connection.commit();
 
     const nombreEmpleadoCorreo = empleado.nombre_completo
@@ -629,6 +635,12 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
     }
 
     await pool.query(sqlUpdate, params);
+    if (estadoParaBD !== 'pendiente') {
+      await registrarEvento({
+        modulo: 'vacaciones', idRegistro: idVacacion, evento: `${estadoParaBD}_${nivelLimpio}`,
+        idEmployee: idUsuarioSesion, detalle: comentarioFinal
+      });
+    }
 
     const [filasActual] = await pool.query('SELECT * FROM vacaciones WHERE id_vacacion = ?', [idVacacion]);
     const vAct = filasActual[0];
