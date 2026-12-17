@@ -322,7 +322,8 @@ router.get('/estatus', verificarToken, async (req, res) => {
           NULLIF(TRIM(CONCAT(COALESCE(e.name, ''), ' ', COALESCE(e.last_name, ''))), ''),
           CONCAT('Empleado ID #', e.id_employee)
         ) AS nombre_empleado,
-        DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date
+        DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
+        e.regimen_vacaciones
       FROM employees e
       WHERE 1=1
     `;
@@ -372,7 +373,8 @@ router.get('/estatus', verificarToken, async (req, res) => {
         dias_tomados: saldo.dias_tomados,
         dias_restantes: Math.max(0, saldo.dias_restantes),
         inicio_periodo: saldo.inicio_periodo,
-        proxima_renovacion: saldo.proxima_renovacion
+        proxima_renovacion: saldo.proxima_renovacion,
+        regimen: r.regimen_vacaciones || 'ley'
       };
     });
 
@@ -407,16 +409,6 @@ router.post('/', verificarToken, async (req, res) => {
     return res.status(400).json({ success: false, error: 'La fecha de fin no puede ser anterior a la fecha de inicio.' });
   }
 
-  // Reglamento: solicitar con al menos 15 días naturales de anticipación
-  const hoy = new Date();
-  const fechaMinima = sumarDias(hoy, DIAS_ANTICIPACION);
-  if (fecha_inicio < fechaMinima) {
-    return res.status(400).json({
-      success: false,
-      error: `Las vacaciones se solicitan con al menos ${DIAS_ANTICIPACION} días naturales de anticipación. La fecha más próxima que puedes pedir es ${fechaMinima}.`
-    });
-  }
-
   // El servidor calcula los días hábiles (no confía en el número que manda el navegador)
   const diasTomadosFinal = diasHabiles(fecha_inicio, fecha_fin);
   if (diasTomadosFinal <= 0) {
@@ -433,6 +425,7 @@ router.post('/', verificarToken, async (req, res) => {
       SELECT
         TRIM(CONCAT(COALESCE(e.name, ''), ' ', COALESCE(e.last_name, ''))) AS nombre_completo,
         DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
+        e.regimen_vacaciones,
         j.email AS correo_jefe
       FROM employees e
       LEFT JOIN employees j ON j.id_employee = e.id_manager
@@ -445,9 +438,21 @@ router.post('/', verificarToken, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Empleado no encontrado.' });
     }
     const empleado = empRows[0];
-    if (!empleado.hire_date) {
+    const regimen = empleado.regimen_vacaciones || 'ley';
+
+    if (!empleado.hire_date && regimen !== 'libre') {
       await connection.rollback();
       return res.status(400).json({ success: false, error: 'Tu fecha de ingreso no está registrada. Pide a Administración que la capture para calcular tus días.' });
+    }
+
+    // Reglamento: solicitar con al menos 15 días naturales de anticipación (los socios están exentos)
+    const fechaMinima = sumarDias(new Date(), DIAS_ANTICIPACION);
+    if (regimen !== 'libre' && fecha_inicio < fechaMinima) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        error: `Las vacaciones se solicitan con al menos ${DIAS_ANTICIPACION} días naturales de anticipación. La fecha más próxima que puedes pedir es ${fechaMinima}.`
+      });
     }
 
     // Sin traslapes con otras solicitudes propias (pendientes o aprobadas)
@@ -475,7 +480,10 @@ router.post('/', verificarToken, async (req, res) => {
       WHERE id_employee = ? AND estado IN ('pendiente', 'aprobada')
     `, [idEmpleadoFinal]);
 
-    const decision = decidirPeriodo(empleado.hire_date, fecha_inicio, diasTomadosFinal, previas);
+    // Régimen "acuerdo" y "libre": se registra sin bloquear por saldo
+    const decision = regimen === 'ley'
+      ? decidirPeriodo(empleado.hire_date, fecha_inicio, diasTomadosFinal, previas)
+      : { periodoAplica: null };
     if (decision.error) {
       await connection.rollback();
       return res.status(400).json({ success: false, error: decision.error });
