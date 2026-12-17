@@ -12,7 +12,7 @@ const multer = require('multer');
 const { subirArchivoADrive } = require('../services/drive');
 const {
   aniosCumplidos, diasPorLey, resumenPeriodo,
-  esFechaValida, diasHabiles, sumarDias, decidirPeriodo
+  esFechaValida, diasHabiles, sumarDias, decidirPeriodo, aTexto
 } = require('../services/vacacionesLey');
 const { registrarEvento } = require('../services/eventos');
 
@@ -692,8 +692,9 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
 
     const correoSolicitante = vac.correo_empleado || CORREO_FALLBACK;
     const nombreEmpleado = escapeHTMLCorreo(vac.nombre_empleado || `Empleado ID #${vac.id_employee}`);
-    const fechaInicio = escapeHTMLCorreo(vac.fecha_inicio ? String(vac.fecha_inicio).split('T')[0] : '-');
-    const fechaFin = escapeHTMLCorreo(vac.fecha_fin ? String(vac.fecha_fin).split('T')[0] : '-');
+    // mysql2 entrega DATE como objeto Date: String(Date) daba "Mon Jan 11 2027 00:00:00 GMT…" en los correos
+    const fechaInicio = escapeHTMLCorreo(aTexto(vac.fecha_inicio) || '-');
+    const fechaFin = escapeHTMLCorreo(aTexto(vac.fecha_fin) || '-');
 
     if (nivelLimpio === 'jefe') {
       if (estadoParaBD === 'autorizada') {
