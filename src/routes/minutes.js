@@ -48,22 +48,14 @@ router.get('/tabla_minutas', verificarToken, async (req, res) => {
       WHERE fecha < ? AND estado NOT IN ('completada', 'atrasada')
     `, [hoyFormateado]);
 
-    await pool.query(`
-      DELETE FROM minutas 
-      WHERE estado = 'completada' AND fecha < DATE_SUB(?, INTERVAL 5 WEEK)
-    `, [hoyFormateado]);
-
     const querySQL = `
       SELECT id, proyecto, avance, responsable, semana, fecha, descripcion, estado, comentarioDirector 
       FROM minutas 
+      WHERE NOT (estado = 'completada' AND fecha < DATE_SUB(?, INTERVAL 5 WEEK))
       ORDER BY fecha ASC;
     `;
 
-    console.log("!!! EJECUTANDO CONSULTA SEGURA DE MINUTAS !!!");
-
-    const [filas] = await pool.query(querySQL);
-    console.log(`Se encontraron ${filas.length} minutas.`);
-    
+    const [filas] = await pool.query(querySQL, [hoyFormateado]);
     res.json(filas);
 
   } catch (error) {
