@@ -13,8 +13,11 @@ const {
   esFechaValida, diasHabiles, sumarDias, decidirPeriodo
 } = require('../services/vacacionesLey');
 
-// Reglamento de vacaciones: anticipación mínima en días naturales
+// Reglamento de vacaciones: anticipación mínima en días naturales.
+// La regla solo aplica desde su fecha de vigencia (cuando ya se comunicó a todo el personal).
 const DIAS_ANTICIPACION = 15;
+const VIGENCIA_ANTICIPACION = '2027-01-04';
+const hoyEnMexico = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
 
 const uploadMemory = multer({
   storage: multer.memoryStorage(),
@@ -445,9 +448,11 @@ router.post('/', verificarToken, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Tu fecha de ingreso no está registrada. Pide a Administración que la capture para calcular tus días.' });
     }
 
-    // Reglamento: solicitar con al menos 15 días naturales de anticipación (los socios están exentos)
+    // Reglamento: solicitar con al menos 15 días naturales de anticipación (los socios están exentos).
+    // Antes de la vigencia no se bloquea: la solicitud sigue pasando por jefe y director.
     const fechaMinima = sumarDias(new Date(), DIAS_ANTICIPACION);
-    if (regimen !== 'libre' && fecha_inicio < fechaMinima) {
+    const anticipacionVigente = hoyEnMexico() >= VIGENCIA_ANTICIPACION;
+    if (anticipacionVigente && regimen !== 'libre' && fecha_inicio < fechaMinima) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
