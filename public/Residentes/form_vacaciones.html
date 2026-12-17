@@ -48,6 +48,13 @@
                 <input type="number" id="dias_tomados" name="dias_tomados" readonly placeholder="Pendiente" required>
             </div>
 
+            <!-- Reglamento punto 23: solo se muestra al Residente de obra -->
+            <div class="contenedor-formulario" id="bloqueExcelObra" hidden>
+                <label for="excel_obra">Programa de obra actualizado (Gantt y volúmenes de obra)</label>
+                <input type="file" id="excel_obra" name="excel_obra" accept=".xlsx,.xlsm,.xls">
+                <small>Anexa tu Excel actualizado (máx. 10 MB). Se enviará a la Subdirección de Obra y a la Dirección Operativa.</small>
+            </div>
+
             <div class="contenedor-formulario">
                 <a href="tabla_vacaciones.html?vista=gantt" id="btnIrGanttVacaciones" style="color: var(--accent-color); text-decoration: underline; font-weight: 500; cursor: pointer;">📅 Ver calendario de vacaciones antes de elegir fechas</a>
             </div>

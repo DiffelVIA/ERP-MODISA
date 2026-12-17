@@ -35,7 +35,26 @@
         ]);
     }
 
+    const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
+    const MAX_EXCEL_MB = 10;
+    const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+    // Reglamento punto 23: el Residente de obra anexa su Excel (Gantt y volúmenes de obra)
+    function esResidenteObra() {
+        const payload = obtenerDatosDesdeJWT();
+        return normalizarTexto(payload && payload.rol) === 'residente de obra';
+    }
+
+    function configurarExcelObra() {
+        const bloque = document.getElementById('bloqueExcelObra');
+        const input = document.getElementById('excel_obra');
+        if (!bloque || !input || !esResidenteObra()) return;
+        bloque.hidden = false;
+        input.required = true;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        configurarExcelObra();
         inicializarSolicitante();
         configurarCalculoDiasHabiles();
         configurarEnvioFormulario();
@@ -183,6 +202,20 @@
                 return;
             }
 
+            const inputExcel = document.getElementById('excel_obra');
+            const excelObra = esResidenteObra() && inputExcel ? inputExcel.files[0] : null;
+            if (esResidenteObra()) {
+                const nombre = excelObra ? excelObra.name.toLowerCase() : '';
+                if (!excelObra || !EXTENSIONES_EXCEL.some(ext => nombre.endsWith(ext))) {
+                    alert('⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).');
+                    return;
+                }
+                if (excelObra.size > MAX_EXCEL_MB * 1024 * 1024) {
+                    alert(`⚠️ El Excel no debe pesar más de ${MAX_EXCEL_MB} MB.`);
+                    return;
+                }
+            }
+
             const textoOriginalBtn = btnGuardar.textContent;
             btnGuardar.disabled = true;
             btnGuardar.textContent = '⏳ Enviando...';
@@ -197,14 +230,18 @@
 
             try {
                 const token = localStorage.getItem('jwtToken') || '';
-                const res = await fetch(`${API_BASE}/vacaciones`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': token ? `Bearer ${token}` : ''
-                    },
-                    body: JSON.stringify(payload)
-                });
+                const headers = { 'Authorization': token ? `Bearer ${token}` : '' };
+                let body;
+                if (excelObra) {
+                    // Con archivo se manda como formulario; el navegador pone el Content-Type solo
+                    body = new FormData();
+                    Object.entries(payload).forEach(([k, v]) => body.append(k, v));
+                    body.append('excel_obra', excelObra);
+                } else {
+                    headers['Content-Type'] = 'application/json';
+                    body = JSON.stringify(payload);
+                }
+                const res = await fetch(`${API_BASE}/vacaciones`, { method: 'POST', headers, body });
 
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Error al registrar la solicitud.');

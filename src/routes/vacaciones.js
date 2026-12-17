@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
 const nodemailer = require('nodemailer');
+const MailComposer = require('nodemailer/lib/mail-composer');
 const fs = require('fs');
 const path = require('path');
 
@@ -26,6 +27,37 @@ const uploadMemory = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }
 });
+
+// Reglamento punto 23: el Residente de obra anexa el Excel del programa de obra (Gantt y volúmenes)
+// y se envía por correo a la Subdirección de Obra y a la Dirección Operativa
+const PUESTO_RESIDENTE_OBRA = 'residente de obra';
+const PUESTOS_RECIBEN_EXCEL_OBRA = ['Subdirector de Obra', 'Director Operativo'];
+const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
+const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+// Revisa que el archivo sea un Excel de verdad (extensión + primeros bytes), no solo por el nombre
+function esExcelValido(archivo) {
+  if (!archivo || !archivo.buffer || archivo.size === 0) return false;
+  const ext = path.extname(archivo.originalname || '').toLowerCase();
+  if (!EXTENSIONES_EXCEL.includes(ext)) return false;
+  const b = archivo.buffer;
+  const esZip = b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04; // .xlsx / .xlsm
+  const esOle = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // .xls antiguo
+  return ext === '.xls' ? esOle : esZip;
+}
+
+// Recibe el Excel opcional; si pesa de más responde 400 en lugar de un error 500
+const recibirExcelObra = (req, res, next) => {
+  uploadMemory.single('excel_obra')(req, res, (err) => {
+    if (err) {
+      const mensaje = err.code === 'LIMIT_FILE_SIZE'
+        ? 'El Excel del programa de obra no debe pesar más de 10 MB.'
+        : 'No se pudo leer el archivo anexo.';
+      return res.status(400).json({ success: false, error: mensaje });
+    }
+    next();
+  });
+};
 
 const ID_CARPETA_DRIVE_VACACIONES = process.env.GOOGLE_DRIVE_VACACIONES_FOLDER_ID || '1OY9sLfMIqnPDPhMMfhT13sc-Wm3FqOyS';
 
@@ -74,13 +106,20 @@ function escapeHTMLCorreo(str) {
 }
 
 // Guarda el correo como archivo HTML (solo en local) para poder revisarlo sin enviarlo
-function guardarCorreoLocal({ destinatario, asunto, html }) {
+function guardarCorreoLocal({ destinatario, asunto, html, adjuntos = [] }) {
   const carpeta = path.join(__dirname, '..', '..', 'correos_local');
   fs.mkdirSync(carpeta, { recursive: true });
   const sello = new Date().toISOString().replace(/[:.]/g, '-');
   const nombre = `${sello}_${asunto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 60)}.html`;
+  // Los adjuntos se guardan junto al correo, con el mismo sello de tiempo
+  const nombresAdjuntos = adjuntos.map((a) => {
+    const nombreAdjunto = `${sello}_ADJUNTO_${a.filename}`;
+    fs.writeFileSync(path.join(carpeta, nombreAdjunto), a.content);
+    return nombreAdjunto;
+  });
   const encabezado = `<div style="font-family: Arial, sans-serif; font-size: 13px; color: #334155; background: #f1f5f9; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; max-width: 600px;">
     <div><strong>Para:</strong> ${escapeHTMLCorreo(destinatario)}</div>
+    ${nombresAdjuntos.length ? `<div><strong>Adjuntos:</strong> ${nombresAdjuntos.map(escapeHTMLCorreo).join(', ')}</div>` : ''}
     <div><strong>Asunto:</strong> ${escapeHTMLCorreo(asunto)}</div>
     <div><strong>Fecha:</strong> ${new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}</div>
   </div>`;
@@ -90,7 +129,7 @@ function guardarCorreoLocal({ destinatario, asunto, html }) {
 
 // Envía el correo (validación anti Header-Injection; SMTP dedicado o Gmail API) y deja evidencia
 // en la bitácora: correo_enviado, correo_fallido o correo_local
-async function enviarCorreoGmail({ to, subject, html, idVacacion = null }) {
+async function enviarCorreoGmail({ to, subject, html, idVacacion = null, adjuntos = [] }) {
   let destinatarioFinal = '';
   let asuntoLimpio = '';
   let resultado = 'correo_fallido';
@@ -101,7 +140,7 @@ async function enviarCorreoGmail({ to, subject, html, idVacacion = null }) {
 
     // En local no se mandan correos reales: se guardan como archivo en correos_local/
     if (process.env.MODO_LOCAL === 'true') {
-      const archivo = guardarCorreoLocal({ destinatario: destinatarioFinal, asunto: asuntoLimpio, html });
+      const archivo = guardarCorreoLocal({ destinatario: destinatarioFinal, asunto: asuntoLimpio, html, adjuntos });
       console.log(`📧 [MODO_LOCAL] Correo NO enviado → ${destinatarioFinal} | ${asuntoLimpio} | correos_local/${archivo}`);
       resultado = 'correo_local';
       return;
@@ -113,9 +152,29 @@ async function enviarCorreoGmail({ to, subject, html, idVacacion = null }) {
         replyTo: REMITENTE_EMAIL,
         to: destinatarioFinal,
         subject: asuntoLimpio,
-        html
+        html,
+        attachments: adjuntos
       });
       console.log(`✉️ Correo enviado vía SMTP desde ${REMITENTE_EMAIL} a: ${destinatarioFinal}`);
+      resultado = 'correo_enviado';
+      return;
+    }
+
+    // Con adjuntos, nodemailer arma el mensaje MIME completo y Gmail API solo lo envía
+    if (adjuntos.length > 0) {
+      const crudo = await new MailComposer({
+        from: { name: REMITENTE_NOMBRE, address: REMITENTE_EMAIL },
+        replyTo: REMITENTE_EMAIL,
+        to: destinatarioFinal,
+        subject: asuntoLimpio,
+        html,
+        attachments: adjuntos
+      }).compile().build();
+      await gmail.users.messages.send({
+        userId: 'me',
+        requestBody: { raw: crudo.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') }
+      });
+      console.log(`✉️ Correo con adjunto enviado vía Gmail API desde ${REMITENTE_EMAIL} a: ${destinatarioFinal}`);
       resultado = 'correo_enviado';
       return;
     }
@@ -155,6 +214,46 @@ async function enviarCorreoGmail({ to, subject, html, idVacacion = null }) {
         detalle: `${asuntoLimpio} → ${destinatarioFinal}`
       });
     }
+  }
+}
+
+// Envía el Excel de obra del residente a la Subdirección de Obra y a la Dirección Operativa
+async function enviarExcelObra({ idVacacion, idEmpleado, nombreEmpleado, fechaInicio, fechaFin, dias, archivo }) {
+  const ext = path.extname(archivo.originalname).toLowerCase();
+  const nombreSeguro = String(nombreEmpleado).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const adjunto = {
+    filename: `Programa_de_obra_${nombreSeguro}_${fechaInicio}${ext}`,
+    content: archivo.buffer
+  };
+
+  await registrarEvento({
+    modulo: 'vacaciones', idRegistro: idVacacion, evento: 'excel_obra_anexado',
+    idEmployee: idEmpleado, detalle: `${archivo.originalname} (${Math.round(archivo.size / 1024)} KB)`.slice(0, 255)
+  });
+
+  const [destinatarios] = await pool.query(
+    `SELECT email FROM employees WHERE job_title IN (?) AND email IS NOT NULL AND email != ''`,
+    [PUESTOS_RECIBEN_EXCEL_OBRA]
+  );
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 600px; padding: 20px; border: 1px solid #cbd5e1; border-radius: 8px;">
+      <h2 style="color: #2563eb; margin-top: 0;">Programa de obra por solicitud de vacaciones</h2>
+      <p style="font-size: 14px;">Buena tarde,</p>
+      <p style="font-size: 14px;">El Residente de obra <strong>${escapeHTMLCorreo(nombreEmpleado)}</strong> solicitó vacaciones del <strong>${escapeHTMLCorreo(fechaInicio)}</strong> al <strong>${escapeHTMLCorreo(fechaFin)}</strong> (${dias} días hábiles).</p>
+      <p style="font-size: 14px;">Se anexa el <strong>programa de obra actualizado (Gantt y volúmenes de obra)</strong> que entregó con su solicitud.</p>
+      <p style="font-size: 12px; color: #64748b;">Archivo original: ${escapeHTMLCorreo(archivo.originalname)}</p>
+    </div>
+  `;
+
+  for (const { email } of destinatarios) {
+    await enviarCorreoGmail({
+      to: email,
+      subject: `Programa de obra - Vacaciones de ${nombreEmpleado}`,
+      html,
+      idVacacion,
+      adjuntos: [adjunto]
+    });
   }
 }
 
@@ -426,7 +525,7 @@ router.get('/estatus', verificarToken, async (req, res) => {
 });
 
 // Priorizar ID de sesión para prevenir ID Spoofing en solicitudes
-router.post('/', verificarToken, async (req, res) => {
+router.post('/', verificarToken, recibirExcelObra, async (req, res) => {
   if (!req.usuario) {
     return res.status(401).json({
       success: false,
@@ -462,6 +561,7 @@ router.post('/', verificarToken, async (req, res) => {
         TRIM(CONCAT(COALESCE(e.name, ''), ' ', COALESCE(e.last_name, ''))) AS nombre_completo,
         DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
         e.regimen_vacaciones,
+        e.job_title,
         j.email AS correo_jefe
       FROM employees e
       LEFT JOIN employees j ON j.id_employee = e.id_manager
@@ -475,6 +575,16 @@ router.post('/', verificarToken, async (req, res) => {
     }
     const empleado = empRows[0];
     const regimen = empleado.regimen_vacaciones || 'ley';
+
+    // Reglamento punto 23: el Residente de obra anexa el Excel actualizado (Gantt y volúmenes de obra)
+    const esResidenteObra = normalizarTexto(empleado.job_title) === PUESTO_RESIDENTE_OBRA;
+    if (esResidenteObra && !esExcelValido(req.file)) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        error: 'Como Residente de obra debes anexar el Excel actualizado del programa de obra (Gantt y volúmenes de obra): .xlsx, .xlsm o .xls.'
+      });
+    }
 
     if (!empleado.hire_date && regimen !== 'libre') {
       await connection.rollback();
@@ -565,6 +675,18 @@ router.post('/', verificarToken, async (req, res) => {
       html: htmlCorreo,
       idVacacion: insertResult.insertId
     }).catch(err => console.error('❌ Error enviando correo:', err));
+
+    if (esResidenteObra) {
+      enviarExcelObra({
+        idVacacion: insertResult.insertId,
+        idEmpleado: idEmpleadoFinal,
+        nombreEmpleado: empleado.nombre_completo || `Empleado ID #${idEmpleadoFinal}`,
+        fechaInicio: fecha_inicio,
+        fechaFin: fecha_fin,
+        dias: diasTomadosFinal,
+        archivo: req.file
+      }).catch(err => console.error('❌ Error enviando el Excel de obra:', err));
+    }
 
     res.status(201).json({
       success: true,
