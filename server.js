@@ -52,6 +52,7 @@ app.use('/api/supervision', supervisionRouter);
 app.use('/api/kpi', kpiRouter);
 
 app.use('/api/vacaciones', vacacionesRouter);
+app.use('/api/direccion', require('./src/routes/direccion'));
 app.use('/api/prestamos', prestamosRouter);
 app.use('/api/camionetas', vehiclesRouter);
 
