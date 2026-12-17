@@ -8,6 +8,13 @@ const { verificarToken, verificarRol } = require('../middlewares/authMiddleware'
 
 const multer = require('multer');
 const { subirArchivoADrive } = require('../services/drive');
+const {
+  aniosCumplidos, diasPorLey, resumenPeriodo,
+  esFechaValida, diasHabiles, sumarDias, decidirPeriodo
+} = require('../services/vacacionesLey');
+
+// Reglamento de vacaciones: anticipación mínima en días naturales
+const DIAS_ANTICIPACION = 15;
 
 const uploadMemory = multer({
   storage: multer.memoryStorage(),
@@ -21,7 +28,8 @@ const ROLES_VISUALIZACION_GLOBAL = [
   'Director General',
   'Gerente de Administración',
   'Gerente administración',
-  'Gerente Administracion'
+  'Gerente Administracion',
+  'Compras' // Reglamento: Compras asume la parte administrativa de vacaciones (dic 2026)
 ];
 
 const ROLES_AUTORIZADORES = [
@@ -65,6 +73,12 @@ async function enviarCorreoGmail({ to, subject, html }) {
     const candidatoTo = (to && typeof to === 'string') ? to.replace(/[\r\n]/g, '').trim() : '';
     const destinatarioFinal = EMAIL_REGEX.test(candidatoTo) ? candidatoTo : CORREO_FALLBACK;
     const asuntoLimpio = String(subject || 'Notificación MODISA').replace(/[\r\n]/g, ' ').trim();
+
+    // En local no se mandan correos reales: solo se anuncian en la consola
+    if (process.env.MODO_LOCAL === 'true') {
+      console.log(`📧 [MODO_LOCAL] Correo NO enviado → ${destinatarioFinal} | ${asuntoLimpio}`);
+      return;
+    }
 
     if (smtpTransporter) {
       await smtpTransporter.sendMail({
@@ -166,11 +180,9 @@ router.get('/', verificarToken, async (req, res) => {
         COALESCE(v.estado_director, 'pendiente') AS estado_director,
         v.observaciones_director,
         v.observaciones,
-        v.documento_firmado_url,
-        COALESCE(ve.dias_vacaciones_ley, 0) AS dias_vacaciones_ley
+        v.documento_firmado_url
       FROM vacaciones v
       INNER JOIN employees e ON e.id_employee = v.id_employee
-      LEFT JOIN vista_empleados_vacaciones ve ON ve.id_employee = v.id_employee
       WHERE 1=1
     `;
 
@@ -190,7 +202,11 @@ router.get('/', verificarToken, async (req, res) => {
     sql += ` ORDER BY v.id_vacacion DESC;`;
 
     const [rows] = await pool.query(sql, params);
-    res.json(rows);
+    const hoy = new Date();
+    res.json(rows.map(r => ({
+      ...r,
+      dias_vacaciones_ley: diasPorLey(aniosCumplidos(r.hire_date, hoy))
+    })));
 
   } catch (error) {
     console.error('❌ Error al obtener listado de vacaciones:', error);
@@ -300,21 +316,15 @@ router.get('/estatus', verificarToken, async (req, res) => {
     });
 
     let sql = `
-      SELECT 
-        ve.id_employee,
+      SELECT
+        e.id_employee,
         COALESCE(
-          NULLIF(TRIM(CONCAT(COALESCE(ve.name, ''), ' ', COALESCE(ve.last_name, ''))), ''),
-          CONCAT('Empleado ID #', ve.id_employee)
+          NULLIF(TRIM(CONCAT(COALESCE(e.name, ''), ' ', COALESCE(e.last_name, ''))), ''),
+          CONCAT('Empleado ID #', e.id_employee)
         ) AS nombre_empleado,
-        COALESCE(ve.dias_vacaciones_ley, 0) AS dias_ley,
-        COALESCE((
-          SELECT SUM(COALESCE(v.dias_tomados, 0)) 
-          FROM vacaciones v 
-          WHERE v.id_employee = ve.id_employee 
-            AND v.estado IN ('aprobada', 'autorizada')
-            AND v.fecha_inicio >= DATE_SUB(CURRENT_DATE, INTERVAL 1 YEAR)
-        ), 0) AS dias_tomados
-      FROM vista_empleados_vacaciones ve
+        DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
+        e.regimen_vacaciones
+      FROM employees e
       WHERE 1=1
     `;
 
@@ -327,7 +337,7 @@ router.get('/estatus', verificarToken, async (req, res) => {
           error: '⛔ No se pudo identificar la credencial del empleado en la sesión.'
         });
       }
-      sql += ` AND ve.id_employee = ?`;
+      sql += ` AND e.id_employee = ?`;
       params.push(idEmpleadoToken);
     }
 
@@ -335,15 +345,36 @@ router.get('/estatus', verificarToken, async (req, res) => {
 
     const [rows] = await pool.query(sql, params);
 
+    // Solicitudes aprobadas de esos empleados; el periodo de cada una lo decide resumenPeriodo
+    const ids = rows.map(r => r.id_employee);
+    const solicitudesPorEmpleado = {};
+    if (ids.length > 0) {
+      const [solicitudes] = await pool.query(
+        `SELECT id_employee,
+                DATE_FORMAT(fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
+                DATE_FORMAT(periodo_aplica, '%Y-%m-%d') AS periodo_aplica,
+                dias_tomados
+         FROM vacaciones
+         WHERE estado IN ('aprobada', 'autorizada') AND id_employee IN (?)`,
+        [ids]
+      );
+      for (const s of solicitudes) {
+        (solicitudesPorEmpleado[s.id_employee] ||= []).push(s);
+      }
+    }
+
+    const hoy = new Date();
     const resultado = rows.map(r => {
-      const diasLey = Number(r.dias_ley || 0);
-      const diasTomados = Number(r.dias_tomados || 0);
+      const saldo = resumenPeriodo(r.hire_date, solicitudesPorEmpleado[r.id_employee], hoy);
       return {
         id_employee: r.id_employee,
         nombre_empleado: r.nombre_empleado,
-        dias_ley: diasLey,
-        dias_tomados: diasTomados,
-        dias_restantes: Math.max(0, diasLey - diasTomados)
+        dias_ley: saldo.dias_ley,
+        dias_tomados: saldo.dias_tomados,
+        dias_restantes: Math.max(0, saldo.dias_restantes),
+        inicio_periodo: saldo.inicio_periodo,
+        proxima_renovacion: saldo.proxima_renovacion,
+        regimen: r.regimen_vacaciones || 'ley'
       };
     });
 
@@ -367,49 +398,120 @@ router.post('/', verificarToken, async (req, res) => {
     });
   }
 
-  const { id_employee, fecha_inicio, fecha_fin, dias_tomados } = req.body;
-  const idEmpleadoBruto = req.usuario.id_employee || req.usuario.id || req.usuario.userId || id_employee;
-  const idEmpleadoFinal = parseInt(idEmpleadoBruto, 10);
-  const diasTomadosFinal = parseInt(dias_tomados, 10);
+  // Regla de oro: el empleado sale del token, nunca del body
+  const idEmpleadoFinal = parseInt(req.usuario.id_employee || req.usuario.id || req.usuario.userId, 10);
+  const { fecha_inicio, fecha_fin } = req.body || {};
 
-  if (isNaN(idEmpleadoFinal) || !fecha_inicio || !fecha_fin || isNaN(diasTomadosFinal) || diasTomadosFinal <= 0) {
-    return res.status(400).json({
-      success: false,
-      error: 'Campos obligatorios faltantes o inválidos.'
-    });
+  if (!Number.isInteger(idEmpleadoFinal) || !esFechaValida(fecha_inicio) || !esFechaValida(fecha_fin)) {
+    return res.status(400).json({ success: false, error: 'Fechas faltantes o con formato inválido (AAAA-MM-DD).' });
+  }
+  if (fecha_fin < fecha_inicio) {
+    return res.status(400).json({ success: false, error: 'La fecha de fin no puede ser anterior a la fecha de inicio.' });
   }
 
+  // El servidor calcula los días hábiles (no confía en el número que manda el navegador)
+  const diasTomadosFinal = diasHabiles(fecha_inicio, fecha_fin);
+  if (diasTomadosFinal <= 0) {
+    return res.status(400).json({ success: false, error: 'El rango elegido no tiene días hábiles (solo fines de semana o días feriados).' });
+  }
+
+  let connection;
   try {
-    const [empRows] = await pool.query(`
-      SELECT 
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    // FOR UPDATE: si el empleado manda dos solicitudes al mismo tiempo, la segunda espera a la primera
+    const [empRows] = await connection.query(`
+      SELECT
         TRIM(CONCAT(COALESCE(e.name, ''), ' ', COALESCE(e.last_name, ''))) AS nombre_completo,
+        DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
+        e.regimen_vacaciones,
         j.email AS correo_jefe
       FROM employees e
       LEFT JOIN employees j ON j.id_employee = e.id_manager
       WHERE e.id_employee = ? LIMIT 1
+      FOR UPDATE
     `, [idEmpleadoFinal]);
 
-    const nombreEmpleadoCorreo = (empRows.length > 0 && empRows[0].nombre_completo.trim())
-      ? escapeHTMLCorreo(empRows[0].nombre_completo.trim())
-      : `Empleado ID #${idEmpleadoFinal}`;
+    if (empRows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, error: 'Empleado no encontrado.' });
+    }
+    const empleado = empRows[0];
+    const regimen = empleado.regimen_vacaciones || 'ley';
 
-    const correoJefe = (empRows.length > 0 && empRows[0].correo_jefe)
-      ? empRows[0].correo_jefe
-      : CORREO_FALLBACK;
+    if (!empleado.hire_date && regimen !== 'libre') {
+      await connection.rollback();
+      return res.status(400).json({ success: false, error: 'Tu fecha de ingreso no está registrada. Pide a Administración que la capture para calcular tus días.' });
+    }
 
-    const sqlInsert = `
+    // Reglamento: solicitar con al menos 15 días naturales de anticipación (los socios están exentos)
+    const fechaMinima = sumarDias(new Date(), DIAS_ANTICIPACION);
+    if (regimen !== 'libre' && fecha_inicio < fechaMinima) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        error: `Las vacaciones se solicitan con al menos ${DIAS_ANTICIPACION} días naturales de anticipación. La fecha más próxima que puedes pedir es ${fechaMinima}.`
+      });
+    }
+
+    // Sin traslapes con otras solicitudes propias (pendientes o aprobadas)
+    const [traslapes] = await connection.query(`
+      SELECT DATE_FORMAT(fecha_inicio, '%Y-%m-%d') AS inicio, DATE_FORMAT(fecha_fin, '%Y-%m-%d') AS fin
+      FROM vacaciones
+      WHERE id_employee = ? AND estado IN ('pendiente', 'aprobada')
+        AND fecha_inicio <= ? AND fecha_fin >= ?
+      LIMIT 1
+    `, [idEmpleadoFinal, fecha_fin, fecha_inicio]);
+    if (traslapes.length > 0) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        error: `Ya tienes una solicitud del ${traslapes[0].inicio} al ${traslapes[0].fin} que se cruza con estas fechas.`
+      });
+    }
+
+    // Saldo: cuenta aprobadas y pendientes, para no pedir dos veces los mismos días
+    const [previas] = await connection.query(`
+      SELECT DATE_FORMAT(fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
+             DATE_FORMAT(periodo_aplica, '%Y-%m-%d') AS periodo_aplica,
+             dias_tomados
+      FROM vacaciones
+      WHERE id_employee = ? AND estado IN ('pendiente', 'aprobada')
+    `, [idEmpleadoFinal]);
+
+    // Régimen "acuerdo" y "libre": se registra sin bloquear por saldo
+    const decision = regimen === 'ley'
+      ? decidirPeriodo(empleado.hire_date, fecha_inicio, diasTomadosFinal, previas)
+      : { periodoAplica: null };
+    if (decision.error) {
+      await connection.rollback();
+      return res.status(400).json({ success: false, error: decision.error });
+    }
+
+    const observacionAdelanto = decision.periodoAplica
+      ? `ADELANTO: se descuenta del periodo que inicia el ${decision.periodoAplica}. Requiere autorización de Dirección Operativa.`
+      : null;
+
+    const [insertResult] = await connection.query(`
       INSERT INTO vacaciones (
-        id_employee, fecha_inicio, fecha_fin, dias_tomados, estado, estado_jefe, estado_director
-      ) VALUES (?, ?, ?, ?, 'pendiente', 'pendiente', 'pendiente')
-    `;
+        id_employee, fecha_inicio, fecha_fin, dias_tomados, periodo_aplica, observaciones, estado, estado_jefe, estado_director
+      ) VALUES (?, ?, ?, ?, ?, ?, 'pendiente', 'pendiente', 'pendiente')
+    `, [idEmpleadoFinal, fecha_inicio, fecha_fin, diasTomadosFinal, decision.periodoAplica, observacionAdelanto]);
 
-    const [insertResult] = await pool.query(sqlInsert, [idEmpleadoFinal, fecha_inicio, fecha_fin, diasTomadosFinal]);
+    await connection.commit();
+
+    const nombreEmpleadoCorreo = empleado.nombre_completo
+      ? escapeHTMLCorreo(empleado.nombre_completo)
+      : `Empleado ID #${idEmpleadoFinal}`;
+    const correoJefe = empleado.correo_jefe || CORREO_FALLBACK;
 
     const htmlCorreo = `
       <div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 600px; padding: 20px; border: 1px solid #cbd5e1; border-radius: 8px;">
         <h2 style="color: #2563eb; margin-top: 0;">Nueva Solicitud de Vacaciones</h2>
         <p style="font-size: 14px;">Buena tarde,</p>
         <p style="font-size: 14px;"><strong>${nombreEmpleadoCorreo}</strong>, ha registrado una nueva solicitud del <strong>${escapeHTMLCorreo(fecha_inicio)}</strong> al <strong>${escapeHTMLCorreo(fecha_fin)}</strong> (${diasTomadosFinal} días hábiles).</p>
+        ${observacionAdelanto ? `<p style="font-size: 14px; color: #b45309;"><strong>${escapeHTMLCorreo(observacionAdelanto)}</strong></p>` : ''}
         <p style="font-size: 14px;">Por favor ingresa al sistema para revisar y autorizar.</p>
       </div>
     `;
@@ -422,16 +524,23 @@ router.post('/', verificarToken, async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: '🎉 Solicitud de vacaciones registrada correctamente.',
-      id_vacacion: insertResult.insertId
+      message: decision.periodoAplica
+        ? `🎉 Solicitud registrada como ADELANTO (${diasTomadosFinal} días hábiles). Requiere autorización de Dirección Operativa.`
+        : `🎉 Solicitud de vacaciones registrada correctamente (${diasTomadosFinal} días hábiles).`,
+      id_vacacion: insertResult.insertId,
+      dias_tomados: diasTomadosFinal,
+      es_adelanto: Boolean(decision.periodoAplica)
     });
 
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     console.error('❌ Error al insertar vacaciones:', error);
     res.status(500).json({
       success: false,
       error: 'Error interno del servidor al procesar la solicitud.'
     });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

@@ -153,7 +153,8 @@ export function renderizarTabla(lista, datosVacaciones, obtenerDatosDesdeJWT) {
   const esGerenteAdmin = (
     userRolNormalizado === 'gerente administracion' || 
     userRolNormalizado === 'gerente de administracion' ||
-    (userRolNormalizado.includes('gerente') && userRolNormalizado.includes('administrac'))
+    (userRolNormalizado.includes('gerente') && userRolNormalizado.includes('administrac')) ||
+    userRolNormalizado === 'compras'
   );
 
   const esDirectorOperativo = (

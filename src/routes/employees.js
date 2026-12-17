@@ -4,6 +4,7 @@ const pool = require('../config/db');
 const bcrypt = require('bcrypt');
 
 const ExcelJS = require('exceljs');
+const { aniosCumplidos, diasPorLey, inicioPeriodo, resumenPeriodo } = require('../services/vacacionesLey');
 
 const rolesPermitidos = [
     'director operativo',
@@ -34,55 +35,6 @@ const validarRolJWT = (req, res, next) => {
     next();
 };
 
-function calcularDiasVacacionesLFT(hireDate) {
-    if (!hireDate) return 0;
-
-    const ingreso = new Date(hireDate);
-    const hoy = new Date();
-    
-    let anos = hoy.getFullYear() - ingreso.getFullYear();
-    const mes = hoy.getMonth() - ingreso.getMonth();
-    if (mes < 0 || (mes === 0 && hoy.getDate() < ingreso.getDate())) {
-        anos--;
-    }
-
-    if (anos < 1) return 0;
-    
-    if (anos === 1) return 12;
-    if (anos === 2) return 14;
-    if (anos === 3) return 16;
-    if (anos === 4) return 18;
-    if (anos === 5) return 20;
-    if (anos >= 6 && anos <= 10) return 22;
-    if (anos >= 11 && anos <= 15) return 24;
-    if (anos >= 16 && anos <= 20) return 26;
-    if (anos >= 21 && anos <= 25) return 28;
-    if (anos >= 26 && anos <= 30) return 30;
-    return 32;
-}
-
-function obtenerCicloVacacional(hireDate) {
-    if (!hireDate) return { inicioCiclo: '2000-01-01', proximaRenovacion: null };
-
-    const ingreso = new Date(hireDate);
-    const hoy = new Date();
-
-    let anioInicio = hoy.getFullYear();
-    const fechaAniversarioEsteAnio = new Date(hoy.getFullYear(), ingreso.getMonth(), ingreso.getDate());
-
-    if (hoy < fechaAniversarioEsteAnio) {
-        anioInicio--;
-    }
-
-    const inicioCiclo = new Date(anioInicio, ingreso.getMonth(), ingreso.getDate());
-    const proximaRenovacion = new Date(anioInicio + 1, ingreso.getMonth(), ingreso.getDate());
-
-    return {
-        inicioCiclo: inicioCiclo.toISOString().split('T')[0],
-        proximaRenovacion: proximaRenovacion.toISOString().split('T')[0]
-    };
-}
-
 router.get('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) => {
     const { id } = req.params;
     if (!esIdEnteroPositivo(id)) {
@@ -95,8 +47,10 @@ router.get('/:id/vacaciones', verificarToken, validarRolJWT, async (req, res) =>
         }
 
         const hireDate = empRows[0].hire_date;
-        const diasLey = calcularDiasVacacionesLFT(hireDate);
-        const { inicioCiclo, proximaRenovacion } = obtenerCicloVacacional(hireDate);
+        const hoy = new Date();
+        const diasLey = diasPorLey(aniosCumplidos(hireDate, hoy));
+        const inicioCiclo = hireDate ? inicioPeriodo(hireDate, hoy) : '2000-01-01';
+        const proximaRenovacion = hireDate ? resumenPeriodo(hireDate, [], hoy).proxima_renovacion : null;
 
         const [vacRows] = await pool.query(
             "SELECT id_vacacion, fecha_inicio, fecha_fin, dias_tomados, motivo FROM vacaciones WHERE id_employee = ? ORDER BY fecha_inicio DESC", 

@@ -209,7 +209,7 @@
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Error al registrar la solicitud.');
 
-                alert('🎉 Solicitud de vacaciones registrada correctamente.');
+                alert(data.message || '🎉 Solicitud de vacaciones registrada correctamente.');
 
                 window.location.href = '../principal.html?panel=residentes';
 
