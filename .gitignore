@@ -9,3 +9,6 @@ yarn-error.log*
 Thumbs.db
 # Variables de entorno por ambiente (nunca subir secretos)
 .env.*
+
+# Correos simulados del modo local (MODO_LOCAL)
+correos_local/

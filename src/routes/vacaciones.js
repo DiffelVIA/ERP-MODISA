@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
 const nodemailer = require('nodemailer');
+const fs = require('fs');
+const path = require('path');
 
 const { gmail } = require('../config/google');
 const { verificarToken, verificarRol } = require('../middlewares/authMiddleware');
@@ -71,16 +73,37 @@ function escapeHTMLCorreo(str) {
     .replace(/'/g, '&#039;');
 }
 
-// MODIFICACIÓN SOLUCIÓN (Ciberseguridad & Remitente No-Reply): Validación estricta anti Header-Injection y envío vía SMTP dedicado o Gmail API
-async function enviarCorreoGmail({ to, subject, html }) {
+// Guarda el correo como archivo HTML (solo en local) para poder revisarlo sin enviarlo
+function guardarCorreoLocal({ destinatario, asunto, html }) {
+  const carpeta = path.join(__dirname, '..', '..', 'correos_local');
+  fs.mkdirSync(carpeta, { recursive: true });
+  const sello = new Date().toISOString().replace(/[:.]/g, '-');
+  const nombre = `${sello}_${asunto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 60)}.html`;
+  const encabezado = `<div style="font-family: Arial, sans-serif; font-size: 13px; color: #334155; background: #f1f5f9; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; max-width: 600px;">
+    <div><strong>Para:</strong> ${escapeHTMLCorreo(destinatario)}</div>
+    <div><strong>Asunto:</strong> ${escapeHTMLCorreo(asunto)}</div>
+    <div><strong>Fecha:</strong> ${new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}</div>
+  </div>`;
+  fs.writeFileSync(path.join(carpeta, nombre), `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${escapeHTMLCorreo(asunto)}</title></head><body style="padding: 20px;">${encabezado}${html}</body></html>`);
+  return nombre;
+}
+
+// Envía el correo (validación anti Header-Injection; SMTP dedicado o Gmail API) y deja evidencia
+// en la bitácora: correo_enviado, correo_fallido o correo_local
+async function enviarCorreoGmail({ to, subject, html, idVacacion = null }) {
+  let destinatarioFinal = '';
+  let asuntoLimpio = '';
+  let resultado = 'correo_fallido';
   try {
     const candidatoTo = (to && typeof to === 'string') ? to.replace(/[\r\n]/g, '').trim() : '';
-    const destinatarioFinal = EMAIL_REGEX.test(candidatoTo) ? candidatoTo : CORREO_FALLBACK;
-    const asuntoLimpio = String(subject || 'Notificación MODISA').replace(/[\r\n]/g, ' ').trim();
+    destinatarioFinal = EMAIL_REGEX.test(candidatoTo) ? candidatoTo : CORREO_FALLBACK;
+    asuntoLimpio = String(subject || 'Notificación MODISA').replace(/[\r\n]/g, ' ').trim();
 
-    // En local no se mandan correos reales: solo se anuncian en la consola
+    // En local no se mandan correos reales: se guardan como archivo en correos_local/
     if (process.env.MODO_LOCAL === 'true') {
-      console.log(`📧 [MODO_LOCAL] Correo NO enviado → ${destinatarioFinal} | ${asuntoLimpio}`);
+      const archivo = guardarCorreoLocal({ destinatario: destinatarioFinal, asunto: asuntoLimpio, html });
+      console.log(`📧 [MODO_LOCAL] Correo NO enviado → ${destinatarioFinal} | ${asuntoLimpio} | correos_local/${archivo}`);
+      resultado = 'correo_local';
       return;
     }
 
@@ -93,6 +116,7 @@ async function enviarCorreoGmail({ to, subject, html }) {
         html
       });
       console.log(`✉️ Correo enviado vía SMTP desde ${REMITENTE_EMAIL} a: ${destinatarioFinal}`);
+      resultado = 'correo_enviado';
       return;
     }
 
@@ -121,8 +145,16 @@ async function enviarCorreoGmail({ to, subject, html }) {
       requestBody: { raw: encodedMessage }
     });
     console.log(`✉️ Correo enviado vía Gmail API desde ${REMITENTE_EMAIL} a: ${destinatarioFinal}`);
+    resultado = 'correo_enviado';
   } catch (err) {
     console.error('❌ Error al enviar correo:', err);
+  } finally {
+    if (idVacacion) {
+      await registrarEvento({
+        modulo: 'vacaciones', idRegistro: idVacacion, evento: resultado,
+        detalle: `${asuntoLimpio} → ${destinatarioFinal}`
+      });
+    }
   }
 }
 
@@ -530,7 +562,8 @@ router.post('/', verificarToken, async (req, res) => {
     enviarCorreoGmail({
       to: correoJefe,
       subject: 'Nueva Solicitud de Vacaciones Pendiente de Autorizar',
-      html: htmlCorreo
+      html: htmlCorreo,
+      idVacacion: insertResult.insertId
     }).catch(err => console.error('❌ Error enviando correo:', err));
 
     res.status(201).json({
@@ -673,7 +706,7 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
             <p style="font-size: 13px; color: #475569;">Observaciones de Jefatura: "${comentarioCorreoSeguro}"</p>
           </div>
         `;
-        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Autorización de Jefe Inmediato', html: htmlSolicitante }).catch(err => console.error(err));
+        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Autorización de Jefe Inmediato', html: htmlSolicitante, idVacacion }).catch(err => console.error(err));
 
         const htmlDirector = `
           <div style="font-family: Arial, sans-serif; padding: 24px; border: 1px solid #cbd5e1; border-radius: 12px; max-width: 550px;">
@@ -684,7 +717,7 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
             <p style="font-size: 13px; color: #475569;">Observaciones del Jefe: "${comentarioCorreoSeguro}"</p>
           </div>
         `;
-        enviarCorreoGmail({ to: correoDirectorOperativo, subject: 'Solicitud de Vacaciones Pendiente de Autorizar (Dirección Operativa)', html: htmlDirector }).catch(err => console.error(err));
+        enviarCorreoGmail({ to: correoDirectorOperativo, subject: 'Solicitud de Vacaciones Pendiente de Autorizar (Dirección Operativa)', html: htmlDirector, idVacacion }).catch(err => console.error(err));
 
       } else if (estadoParaBD === 'rechazada') {
         const htmlSolicitanteRechazo = `
@@ -696,7 +729,7 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
             <p style="font-size: 13px; color: #475569;">Observaciones del Jefe: "${comentarioCorreoSeguro}"</p>
           </div>
         `;
-        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Rechazada por Jefe Inmediato', html: htmlSolicitanteRechazo }).catch(err => console.error(err));
+        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Rechazada por Jefe Inmediato', html: htmlSolicitanteRechazo, idVacacion }).catch(err => console.error(err));
       }
 
     } else if (nivelLimpio === 'director') {
@@ -711,7 +744,25 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
               <p style="font-size: 13px; color: #475569;">Observaciones de Dirección: "${comentarioCorreoSeguro}"</p>
             </div>
           `;
-          enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Autorización Final Completa', html: htmlAprobadaTotal }).catch(err => console.error(err));
+          enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Autorización Final Completa', html: htmlAprobadaTotal, idVacacion }).catch(err => console.error(err));
+
+          // Administración (Gerencia de Administración y Compras) imprime el formato y recaba firmas
+          const [admins] = await pool.query(`
+            SELECT email FROM employees
+            WHERE (job_title LIKE 'Gerente%Administraci%' OR job_title = 'Compras')
+              AND email IS NOT NULL AND email != ''
+          `);
+          const htmlAdministracion = `
+            <div style="font-family: Arial, sans-serif; padding: 24px; border: 1px solid #cbd5e1; border-radius: 12px; max-width: 550px;">
+              <h2 style="color: #2563eb; margin-top: 0;">Formato de vacaciones listo para firma</h2>
+              <p>Buena tarde,</p>
+              <p>La solicitud de vacaciones de <strong>${nombreEmpleado}</strong> (<strong>${fechaInicio}</strong> al <strong>${fechaFin}</strong>) cuenta con la <strong style="color: #16a34a;">AUTORIZACIÓN FINAL</strong> del Jefe Inmediato y de la Dirección Operativa.</p>
+              <p>Por favor ingresa al sistema (Control de Vacaciones &rsaquo; Expediente) para <strong>imprimir el formato</strong>, recabar las firmas y <strong>subir el formato firmado</strong>.</p>
+            </div>
+          `;
+          for (const admin of admins) {
+            enviarCorreoGmail({ to: admin.email, subject: 'Formato de Vacaciones Listo para Firma', html: htmlAdministracion, idVacacion }).catch(err => console.error(err));
+          }
         }
       } else if (estadoParaBD === 'rechazada') {
         const htmlDirectorRechazo = `
@@ -723,7 +774,7 @@ router.patch('/:id/estado', verificarToken, async (req, res) => {
             <p style="font-size: 13px; color: #475569;">Observaciones de Dirección: "${comentarioCorreoSeguro}"</p>
           </div>
         `;
-        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Rechazada por Dirección Operativa', html: htmlDirectorRechazo }).catch(err => console.error(err));
+        enviarCorreoGmail({ to: correoSolicitante, subject: 'Actualización de Solicitud - Rechazada por Dirección Operativa', html: htmlDirectorRechazo, idVacacion }).catch(err => console.error(err));
       }
     }
 
