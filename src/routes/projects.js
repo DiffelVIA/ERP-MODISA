@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { verificarToken } = require('../middlewares/authMiddleware');
 
 // MODIFICACIÓN SOLUCIÓN (Ciberseguridad): Validar formato oficial de JID de grupo de WhatsApp (@g.us)
 const validarWhatsappGroupJid = (jid) => {
@@ -19,26 +19,14 @@ const validarWhatsappGroupJid = (jid) => {
   return { valido: true, valor: limpio };
 };
 
-// MODIFICACIÓN SOLUCIÓN (Ciberseguridad): Extraer identidad verificada desde JWT si está presente, manteniendo compatibilidad con headers existentes
-const obtenerContextoUsuario = (req) => {
-  const authHeader = req.headers['authorization'];
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.split(' ')[1];
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secreto_fallback_temp');
-      return {
-        rol: decoded.rol ? String(decoded.rol).trim() : '',
-        idEmpleado: decoded.id_employee || decoded.id_user || null
-      };
-    } catch (err) {
-      // Si el token expiró o es inválido, se continúa con los headers de respaldo para no romper clientes legados
-    }
-  }
-  return {
-    rol: req.headers['x-user-rol'] ? String(req.headers['x-user-rol']).trim() : '',
-    idEmpleado: req.headers['x-employee-id'] || null
-  };
-};
+// La identidad sale solo del token verificado (router.use(verificarToken) abajo).
+// Ya no hay respaldo por headers x-user-rol / x-employee-id ni clave JWT de respaldo.
+const obtenerContextoUsuario = (req) => ({
+  rol: String((req.usuario && req.usuario.rol) || '').trim(),
+  idEmpleado: (req.usuario && req.usuario.id_employee) || null
+});
+
+router.use(verificarToken);
 
 // PROYECTOS //
 router.get('/', async (req, res) => {

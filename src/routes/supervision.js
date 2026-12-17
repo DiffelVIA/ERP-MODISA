@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const { verificarToken } = require('../middlewares/authMiddleware');
+
+// Toda ruta de supervisión exige sesión; el rol sale del token, nunca de un header
+router.use(verificarToken);
 
 function obtenerPuntajeOpcion(opcion) {
   switch (opcion) {
@@ -105,7 +109,7 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const rolUsuario = req.headers['x-user-rol'] ? req.headers['x-user-rol'].trim() : '';
+  const rolUsuario = String(req.usuario.rol || '').trim();
   const rolesPermitidos = [
     "Director Operativo", 
     "Subdirector de Obra", 
@@ -116,7 +120,7 @@ router.post('/', async (req, res) => {
     "Residente"
   ];
 
-  if (rolUsuario && !rolesPermitidos.some(r => r.toLowerCase() === rolUsuario.toLowerCase())) {
+  if (!rolUsuario || !rolesPermitidos.some(r => r.toLowerCase() === rolUsuario.toLowerCase())) {
     return res.status(403).json({
       success: false,
       error: '⛔ Acceso denegado. No cuentas con permisos para registrar supervisiones.'

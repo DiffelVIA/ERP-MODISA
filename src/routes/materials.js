@@ -1,10 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const { verificarToken } = require('../middlewares/authMiddleware');
+
+// Toda ruta de materiales exige sesión; el rol sale del token, nunca de un header
+router.use(verificarToken);
 
 router.get('/', async (req, res) => {
   try {
-    const rolUsuario = req.headers['x-user-rol'] ? req.headers['x-user-rol'].trim().toLowerCase() : '';
+    const rolUsuario = String(req.usuario.rol || '').trim().toLowerCase();
     const querySQL = `
       SELECT 
         od.id_detail,
@@ -154,7 +158,7 @@ router.post('/', async (req, res) => {
 router.put('/detalle/:id', async (req, res) => {
   const { id } = req.params;
   const { proveedor, referencia, precio_unitario, estado } = req.body;
-  const rolUsuario = req.headers['x-user-rol'];
+  const rolUsuario = String(req.usuario.rol || '');
 
   const rolesAdministrativos = [
     "Gerente Administración", "Compras", "Director General", 
