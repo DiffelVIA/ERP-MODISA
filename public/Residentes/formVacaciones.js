@@ -36,6 +36,7 @@
     }
 
     const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
+    const EXTENSIONES_PLAN = ['.docx', '.doc', '.pdf'];
     const MAX_EXCEL_MB = 10;
     const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
@@ -46,11 +47,22 @@
     }
 
     function configurarExcelObra() {
-        const bloque = document.getElementById('bloqueExcelObra');
-        const input = document.getElementById('excel_obra');
-        if (!bloque || !input || !esResidenteObra()) return;
-        bloque.hidden = false;
-        input.required = true;
+        if (!esResidenteObra()) return;
+        [['bloqueExcelObra', 'excel_obra'], ['bloquePlanDelegacion', 'plan_delegacion']].forEach(([idBloque, idInput]) => {
+            const bloque = document.getElementById(idBloque);
+            const input = document.getElementById(idInput);
+            if (!bloque || !input) return;
+            bloque.hidden = false;
+            input.required = true;
+        });
+    }
+
+    // Devuelve un mensaje de error, o null si el archivo está bien
+    function revisarArchivo(archivo, extensiones, mensajeFalta) {
+        const nombre = archivo ? archivo.name.toLowerCase() : '';
+        if (!archivo || !extensiones.some(ext => nombre.endsWith(ext))) return mensajeFalta;
+        if (archivo.size > MAX_EXCEL_MB * 1024 * 1024) return `⚠️ "${archivo.name}" pesa más de ${MAX_EXCEL_MB} MB.`;
+        return null;
     }
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -202,16 +214,16 @@
                 return;
             }
 
+            const residente = esResidenteObra();
             const inputExcel = document.getElementById('excel_obra');
-            const excelObra = esResidenteObra() && inputExcel ? inputExcel.files[0] : null;
-            if (esResidenteObra()) {
-                const nombre = excelObra ? excelObra.name.toLowerCase() : '';
-                if (!excelObra || !EXTENSIONES_EXCEL.some(ext => nombre.endsWith(ext))) {
-                    alert('⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).');
-                    return;
-                }
-                if (excelObra.size > MAX_EXCEL_MB * 1024 * 1024) {
-                    alert(`⚠️ El Excel no debe pesar más de ${MAX_EXCEL_MB} MB.`);
+            const inputPlan = document.getElementById('plan_delegacion');
+            const excelObra = residente && inputExcel ? inputExcel.files[0] : null;
+            const planDelegacion = residente && inputPlan ? inputPlan.files[0] : null;
+            if (residente) {
+                const error = revisarArchivo(excelObra, EXTENSIONES_EXCEL, '⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).')
+                    || revisarArchivo(planDelegacion, EXTENSIONES_PLAN, '⚠️ Anexa tu plan de delegación (Word o PDF) indicando a quién dejas encargado.');
+                if (error) {
+                    alert(error);
                     return;
                 }
             }
@@ -232,11 +244,12 @@
                 const token = localStorage.getItem('jwtToken') || '';
                 const headers = { 'Authorization': token ? `Bearer ${token}` : '' };
                 let body;
-                if (excelObra) {
+                if (residente) {
                     // Con archivo se manda como formulario; el navegador pone el Content-Type solo
                     body = new FormData();
                     Object.entries(payload).forEach(([k, v]) => body.append(k, v));
                     body.append('excel_obra', excelObra);
+                    body.append('plan_delegacion', planDelegacion);
                 } else {
                     headers['Content-Type'] = 'application/json';
                     body = JSON.stringify(payload);

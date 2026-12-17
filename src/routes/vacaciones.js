@@ -29,29 +29,33 @@ const uploadMemory = multer({
 });
 
 // Reglamento punto 23: el Residente de obra anexa el Excel del programa de obra (Gantt y volúmenes)
-// y se envía por correo a la Subdirección de Obra y a la Dirección Operativa
+// y su plan de delegación (Word), y ambos se envían por correo a la Subdirección de Obra y a la Dirección Operativa
 const PUESTO_RESIDENTE_OBRA = 'residente de obra';
 const PUESTOS_RECIBEN_EXCEL_OBRA = ['Subdirector de Obra', 'Director Operativo'];
 const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
+const EXTENSIONES_PLAN = ['.docx', '.doc', '.pdf'];
 const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
-// Revisa que el archivo sea un Excel de verdad (extensión + primeros bytes), no solo por el nombre
-function esExcelValido(archivo) {
+// Revisa que el archivo sea lo que dice ser (extensión + primeros bytes), no solo por el nombre
+function tipoArchivoValido(archivo, extensionesPermitidas) {
   if (!archivo || !archivo.buffer || archivo.size === 0) return false;
   const ext = path.extname(archivo.originalname || '').toLowerCase();
-  if (!EXTENSIONES_EXCEL.includes(ext)) return false;
+  if (!extensionesPermitidas.includes(ext)) return false;
   const b = archivo.buffer;
-  const esZip = b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04; // .xlsx / .xlsm
-  const esOle = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // .xls antiguo
-  return ext === '.xls' ? esOle : esZip;
+  const esZip = b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04; // .xlsx .xlsm .docx
+  const esOle = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // .xls .doc antiguos
+  const esPdf = b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
+  if (ext === '.xls' || ext === '.doc') return esOle;
+  if (ext === '.pdf') return esPdf;
+  return esZip;
 }
 
-// Recibe el Excel opcional; si pesa de más responde 400 en lugar de un error 500
-const recibirExcelObra = (req, res, next) => {
-  uploadMemory.single('excel_obra')(req, res, (err) => {
+// Recibe los anexos opcionales; si pesan de más responde 400 en lugar de un error 500
+const recibirAnexosObra = (req, res, next) => {
+  uploadMemory.fields([{ name: 'excel_obra', maxCount: 1 }, { name: 'plan_delegacion', maxCount: 1 }])(req, res, (err) => {
     if (err) {
       const mensaje = err.code === 'LIMIT_FILE_SIZE'
-        ? 'El Excel del programa de obra no debe pesar más de 10 MB.'
+        ? 'Cada archivo anexo debe pesar máximo 10 MB.'
         : 'No se pudo leer el archivo anexo.';
       return res.status(400).json({ success: false, error: mensaje });
     }
@@ -217,18 +221,19 @@ async function enviarCorreoGmail({ to, subject, html, idVacacion = null, adjunto
   }
 }
 
-// Envía el Excel de obra del residente a la Subdirección de Obra y a la Dirección Operativa
-async function enviarExcelObra({ idVacacion, idEmpleado, nombreEmpleado, fechaInicio, fechaFin, dias, archivo }) {
-  const ext = path.extname(archivo.originalname).toLowerCase();
+// Envía los anexos del residente (Excel de obra y plan de delegación) a la Subdirección de Obra y a la Dirección Operativa
+async function enviarAnexosObra({ idVacacion, idEmpleado, nombreEmpleado, fechaInicio, fechaFin, dias, excel, plan }) {
   const nombreSeguro = String(nombreEmpleado).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
-  const adjunto = {
-    filename: `Programa_de_obra_${nombreSeguro}_${fechaInicio}${ext}`,
-    content: archivo.buffer
-  };
+  const ext = (a) => path.extname(a.originalname).toLowerCase();
+  const adjuntos = [
+    { filename: `Programa_de_obra_${nombreSeguro}_${fechaInicio}${ext(excel)}`, content: excel.buffer },
+    { filename: `Plan_de_delegacion_${nombreSeguro}_${fechaInicio}${ext(plan)}`, content: plan.buffer }
+  ];
 
+  const kb = (a) => `${Math.round(a.size / 1024)} KB`;
   await registrarEvento({
-    modulo: 'vacaciones', idRegistro: idVacacion, evento: 'excel_obra_anexado',
-    idEmployee: idEmpleado, detalle: `${archivo.originalname} (${Math.round(archivo.size / 1024)} KB)`.slice(0, 255)
+    modulo: 'vacaciones', idRegistro: idVacacion, evento: 'anexos_obra',
+    idEmployee: idEmpleado, detalle: `Excel: ${excel.originalname} (${kb(excel)}) | Plan: ${plan.originalname} (${kb(plan)})`.slice(0, 255)
   });
 
   const [destinatarios] = await pool.query(
@@ -238,21 +243,25 @@ async function enviarExcelObra({ idVacacion, idEmpleado, nombreEmpleado, fechaIn
 
   const html = `
     <div style="font-family: Arial, sans-serif; color: #1e293b; max-width: 600px; padding: 20px; border: 1px solid #cbd5e1; border-radius: 8px;">
-      <h2 style="color: #2563eb; margin-top: 0;">Programa de obra por solicitud de vacaciones</h2>
+      <h2 style="color: #2563eb; margin-top: 0;">Anexos de obra por solicitud de vacaciones</h2>
       <p style="font-size: 14px;">Buena tarde,</p>
       <p style="font-size: 14px;">El Residente de obra <strong>${escapeHTMLCorreo(nombreEmpleado)}</strong> solicitó vacaciones del <strong>${escapeHTMLCorreo(fechaInicio)}</strong> al <strong>${escapeHTMLCorreo(fechaFin)}</strong> (${dias} días hábiles).</p>
-      <p style="font-size: 14px;">Se anexa el <strong>programa de obra actualizado (Gantt y volúmenes de obra)</strong> que entregó con su solicitud.</p>
-      <p style="font-size: 12px; color: #64748b;">Archivo original: ${escapeHTMLCorreo(archivo.originalname)}</p>
+      <p style="font-size: 14px;">Se anexan los documentos que entregó con su solicitud:</p>
+      <ul style="font-size: 14px;">
+        <li><strong>Programa de obra actualizado</strong> (Gantt y volúmenes de obra)</li>
+        <li><strong>Plan de delegación</strong> (personal que queda encargado durante su ausencia)</li>
+      </ul>
+      <p style="font-size: 12px; color: #64748b;">Archivos originales: ${escapeHTMLCorreo(excel.originalname)} · ${escapeHTMLCorreo(plan.originalname)}</p>
     </div>
   `;
 
   for (const { email } of destinatarios) {
     await enviarCorreoGmail({
       to: email,
-      subject: `Programa de obra - Vacaciones de ${nombreEmpleado}`,
+      subject: `Anexos de obra - Vacaciones de ${nombreEmpleado}`,
       html,
       idVacacion,
-      adjuntos: [adjunto]
+      adjuntos
     });
   }
 }
@@ -525,7 +534,7 @@ router.get('/estatus', verificarToken, async (req, res) => {
 });
 
 // Priorizar ID de sesión para prevenir ID Spoofing en solicitudes
-router.post('/', verificarToken, recibirExcelObra, async (req, res) => {
+router.post('/', verificarToken, recibirAnexosObra, async (req, res) => {
   if (!req.usuario) {
     return res.status(401).json({
       success: false,
@@ -576,13 +585,22 @@ router.post('/', verificarToken, recibirExcelObra, async (req, res) => {
     const empleado = empRows[0];
     const regimen = empleado.regimen_vacaciones || 'ley';
 
-    // Reglamento punto 23: el Residente de obra anexa el Excel actualizado (Gantt y volúmenes de obra)
+    // Reglamento punto 23: el Residente de obra anexa su Excel (Gantt y volúmenes) y su plan de delegación
     const esResidenteObra = normalizarTexto(empleado.job_title) === PUESTO_RESIDENTE_OBRA;
-    if (esResidenteObra && !esExcelValido(req.file)) {
+    const excelObra = req.files && req.files.excel_obra ? req.files.excel_obra[0] : null;
+    const planDelegacion = req.files && req.files.plan_delegacion ? req.files.plan_delegacion[0] : null;
+    if (esResidenteObra && !tipoArchivoValido(excelObra, EXTENSIONES_EXCEL)) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
         error: 'Como Residente de obra debes anexar el Excel actualizado del programa de obra (Gantt y volúmenes de obra): .xlsx, .xlsm o .xls.'
+      });
+    }
+    if (esResidenteObra && !tipoArchivoValido(planDelegacion, EXTENSIONES_PLAN)) {
+      await connection.rollback();
+      return res.status(400).json({
+        success: false,
+        error: 'Como Residente de obra debes anexar tu plan de delegación (Word o PDF) indicando a quién dejas encargado.'
       });
     }
 
@@ -677,15 +695,16 @@ router.post('/', verificarToken, recibirExcelObra, async (req, res) => {
     }).catch(err => console.error('❌ Error enviando correo:', err));
 
     if (esResidenteObra) {
-      enviarExcelObra({
+      enviarAnexosObra({
         idVacacion: insertResult.insertId,
         idEmpleado: idEmpleadoFinal,
         nombreEmpleado: empleado.nombre_completo || `Empleado ID #${idEmpleadoFinal}`,
         fechaInicio: fecha_inicio,
         fechaFin: fecha_fin,
         dias: diasTomadosFinal,
-        archivo: req.file
-      }).catch(err => console.error('❌ Error enviando el Excel de obra:', err));
+        excel: excelObra,
+        plan: planDelegacion
+      }).catch(err => console.error('❌ Error enviando los anexos de obra:', err));
     }
 
     res.status(201).json({
