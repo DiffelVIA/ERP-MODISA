@@ -225,15 +225,19 @@ async function enviarCorreoGmail({ to, subject, html, idVacacion = null, adjunto
 async function enviarAnexosObra({ idVacacion, idEmpleado, nombreEmpleado, fechaInicio, fechaFin, dias, excel, plan }) {
   const nombreSeguro = String(nombreEmpleado).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
   const ext = (a) => path.extname(a.originalname).toLowerCase();
-  const adjuntos = [
-    { filename: `Programa_de_obra_${nombreSeguro}_${fechaInicio}${ext(excel)}`, content: excel.buffer },
-    { filename: `Plan_de_delegacion_${nombreSeguro}_${fechaInicio}${ext(plan)}`, content: plan.buffer }
-  ];
+  // Antes de la vigencia puede venir solo uno de los dos archivos
+  const adjuntos = [];
+  if (excel) adjuntos.push({ filename: `Programa_de_obra_${nombreSeguro}_${fechaInicio}${ext(excel)}`, content: excel.buffer });
+  if (plan) adjuntos.push({ filename: `Plan_de_delegacion_${nombreSeguro}_${fechaInicio}${ext(plan)}`, content: plan.buffer });
 
   const kb = (a) => `${Math.round(a.size / 1024)} KB`;
+  const detalle = [
+    excel ? `Excel: ${excel.originalname} (${kb(excel)})` : 'Excel: no anexado',
+    plan ? `Plan: ${plan.originalname} (${kb(plan)})` : 'Plan: no anexado'
+  ].join(' | ');
   await registrarEvento({
     modulo: 'vacaciones', idRegistro: idVacacion, evento: 'anexos_obra',
-    idEmployee: idEmpleado, detalle: `Excel: ${excel.originalname} (${kb(excel)}) | Plan: ${plan.originalname} (${kb(plan)})`.slice(0, 255)
+    idEmployee: idEmpleado, detalle: detalle.slice(0, 255)
   });
 
   const [destinatarios] = await pool.query(
@@ -248,10 +252,10 @@ async function enviarAnexosObra({ idVacacion, idEmpleado, nombreEmpleado, fechaI
       <p style="font-size: 14px;">El Residente de obra <strong>${escapeHTMLCorreo(nombreEmpleado)}</strong> solicitó vacaciones del <strong>${escapeHTMLCorreo(fechaInicio)}</strong> al <strong>${escapeHTMLCorreo(fechaFin)}</strong> (${dias} días hábiles).</p>
       <p style="font-size: 14px;">Se anexan los documentos que entregó con su solicitud:</p>
       <ul style="font-size: 14px;">
-        <li><strong>Programa de obra actualizado</strong> (Gantt y volúmenes de obra)</li>
-        <li><strong>Plan de delegación</strong> (personal que queda encargado durante su ausencia)</li>
+        ${excel ? '<li><strong>Programa de obra actualizado</strong> (Gantt y volúmenes de obra)</li>' : ''}
+        ${plan ? '<li><strong>Plan de delegación</strong> (personal que queda encargado durante su ausencia)</li>' : ''}
       </ul>
-      <p style="font-size: 12px; color: #64748b;">Archivos originales: ${escapeHTMLCorreo(excel.originalname)} · ${escapeHTMLCorreo(plan.originalname)}</p>
+      <p style="font-size: 12px; color: #64748b;">Archivos originales: ${[excel, plan].filter(Boolean).map(a => escapeHTMLCorreo(a.originalname)).join(' · ')}</p>
     </div>
   `;
 
@@ -589,18 +593,25 @@ router.post('/', verificarToken, recibirAnexosObra, async (req, res) => {
     const esResidenteObra = normalizarTexto(empleado.job_title) === PUESTO_RESIDENTE_OBRA;
     const excelObra = req.files && req.files.excel_obra ? req.files.excel_obra[0] : null;
     const planDelegacion = req.files && req.files.plan_delegacion ? req.files.plan_delegacion[0] : null;
-    if (esResidenteObra && !tipoArchivoValido(excelObra, EXTENSIONES_EXCEL)) {
+    // Igual que los 15 días: obligatorios solo desde la vigencia del reglamento. Antes son opcionales,
+    // pero si el residente anexa un archivo, debe ser válido.
+    const anexosObligatorios = esResidenteObra && hoyEnMexico() >= VIGENCIA_ANTICIPACION;
+    if ((anexosObligatorios || excelObra) && !tipoArchivoValido(excelObra, EXTENSIONES_EXCEL)) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
-        error: 'Como Residente de obra debes anexar el Excel actualizado del programa de obra (Gantt y volúmenes de obra): .xlsx, .xlsm o .xls.'
+        error: excelObra
+          ? 'El archivo del programa de obra no es un Excel válido (.xlsx, .xlsm o .xls).'
+          : 'Como Residente de obra debes anexar el Excel actualizado del programa de obra (Gantt y volúmenes de obra): .xlsx, .xlsm o .xls.'
       });
     }
-    if (esResidenteObra && !tipoArchivoValido(planDelegacion, EXTENSIONES_PLAN)) {
+    if ((anexosObligatorios || planDelegacion) && !tipoArchivoValido(planDelegacion, EXTENSIONES_PLAN)) {
       await connection.rollback();
       return res.status(400).json({
         success: false,
-        error: 'Como Residente de obra debes anexar tu plan de delegación (Word o PDF) indicando a quién dejas encargado.'
+        error: planDelegacion
+          ? 'El archivo del plan de delegación no es un Word o PDF válido.'
+          : 'Como Residente de obra debes anexar tu plan de delegación (Word o PDF) indicando a quién dejas encargado.'
       });
     }
 
@@ -694,7 +705,7 @@ router.post('/', verificarToken, recibirAnexosObra, async (req, res) => {
       idVacacion: insertResult.insertId
     }).catch(err => console.error('❌ Error enviando correo:', err));
 
-    if (esResidenteObra) {
+    if (esResidenteObra && (excelObra || planDelegacion)) {
       enviarAnexosObra({
         idVacacion: insertResult.insertId,
         idEmpleado: idEmpleadoFinal,

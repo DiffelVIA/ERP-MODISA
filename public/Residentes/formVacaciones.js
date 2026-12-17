@@ -38,6 +38,10 @@
     const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
     const EXTENSIONES_PLAN = ['.docx', '.doc', '.pdf'];
     const MAX_EXCEL_MB = 10;
+    // Igual que en el servidor: los anexos son obligatorios desde la vigencia del reglamento
+    const VIGENCIA_ANEXOS = '2027-01-04';
+    const anexosObligatorios = () =>
+        new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) >= VIGENCIA_ANEXOS;
     const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
     // Reglamento punto 23: el Residente de obra anexa su Excel (Gantt y volúmenes de obra)
@@ -53,7 +57,11 @@
             const input = document.getElementById(idInput);
             if (!bloque || !input) return;
             bloque.hidden = false;
-            input.required = true;
+            input.required = anexosObligatorios();
+            if (!input.required) {
+                const label = bloque.querySelector('label');
+                if (label) label.textContent += ' (opcional hasta el 4 de enero de 2027)';
+            }
         });
     }
 
@@ -219,9 +227,11 @@
             const inputPlan = document.getElementById('plan_delegacion');
             const excelObra = residente && inputExcel ? inputExcel.files[0] : null;
             const planDelegacion = residente && inputPlan ? inputPlan.files[0] : null;
+            // Antes de la vigencia solo se revisa el archivo que sí se anexó
+            const revisarSi = (archivo, ...args) => (anexosObligatorios() || archivo ? revisarArchivo(archivo, ...args) : null);
             if (residente) {
-                const error = revisarArchivo(excelObra, EXTENSIONES_EXCEL, '⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).')
-                    || revisarArchivo(planDelegacion, EXTENSIONES_PLAN, '⚠️ Anexa tu plan de delegación (Word o PDF) indicando a quién dejas encargado.');
+                const error = revisarSi(excelObra, EXTENSIONES_EXCEL, '⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).')
+                    || revisarSi(planDelegacion, EXTENSIONES_PLAN, '⚠️ Anexa tu plan de delegación (Word o PDF) indicando a quién dejas encargado.');
                 if (error) {
                     alert(error);
                     return;
@@ -244,12 +254,12 @@
                 const token = localStorage.getItem('jwtToken') || '';
                 const headers = { 'Authorization': token ? `Bearer ${token}` : '' };
                 let body;
-                if (residente) {
+                if (residente && (excelObra || planDelegacion)) {
                     // Con archivo se manda como formulario; el navegador pone el Content-Type solo
                     body = new FormData();
                     Object.entries(payload).forEach(([k, v]) => body.append(k, v));
-                    body.append('excel_obra', excelObra);
-                    body.append('plan_delegacion', planDelegacion);
+                    if (excelObra) body.append('excel_obra', excelObra);
+                    if (planDelegacion) body.append('plan_delegacion', planDelegacion);
                 } else {
                     headers['Content-Type'] = 'application/json';
                     body = JSON.stringify(payload);
