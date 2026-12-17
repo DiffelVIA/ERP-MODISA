@@ -35,7 +35,38 @@
         ]);
     }
 
+    const EXTENSIONES_EXCEL = ['.xlsx', '.xlsm', '.xls'];
+    const EXTENSIONES_PLAN = ['.docx', '.doc', '.pdf'];
+    const MAX_EXCEL_MB = 10;
+    const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+    // Reglamento punto 23: el Residente de obra anexa su Excel (Gantt y volúmenes de obra)
+    function esResidenteObra() {
+        const payload = obtenerDatosDesdeJWT();
+        return normalizarTexto(payload && payload.rol) === 'residente de obra';
+    }
+
+    function configurarExcelObra() {
+        if (!esResidenteObra()) return;
+        [['bloqueExcelObra', 'excel_obra'], ['bloquePlanDelegacion', 'plan_delegacion']].forEach(([idBloque, idInput]) => {
+            const bloque = document.getElementById(idBloque);
+            const input = document.getElementById(idInput);
+            if (!bloque || !input) return;
+            bloque.hidden = false;
+            input.required = true;
+        });
+    }
+
+    // Devuelve un mensaje de error, o null si el archivo está bien
+    function revisarArchivo(archivo, extensiones, mensajeFalta) {
+        const nombre = archivo ? archivo.name.toLowerCase() : '';
+        if (!archivo || !extensiones.some(ext => nombre.endsWith(ext))) return mensajeFalta;
+        if (archivo.size > MAX_EXCEL_MB * 1024 * 1024) return `⚠️ "${archivo.name}" pesa más de ${MAX_EXCEL_MB} MB.`;
+        return null;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        configurarExcelObra();
         inicializarSolicitante();
         configurarCalculoDiasHabiles();
         configurarEnvioFormulario();
@@ -183,6 +214,20 @@
                 return;
             }
 
+            const residente = esResidenteObra();
+            const inputExcel = document.getElementById('excel_obra');
+            const inputPlan = document.getElementById('plan_delegacion');
+            const excelObra = residente && inputExcel ? inputExcel.files[0] : null;
+            const planDelegacion = residente && inputPlan ? inputPlan.files[0] : null;
+            if (residente) {
+                const error = revisarArchivo(excelObra, EXTENSIONES_EXCEL, '⚠️ Anexa el Excel actualizado del programa de obra (Gantt y volúmenes de obra).')
+                    || revisarArchivo(planDelegacion, EXTENSIONES_PLAN, '⚠️ Anexa tu plan de delegación (Word o PDF) indicando a quién dejas encargado.');
+                if (error) {
+                    alert(error);
+                    return;
+                }
+            }
+
             const textoOriginalBtn = btnGuardar.textContent;
             btnGuardar.disabled = true;
             btnGuardar.textContent = '⏳ Enviando...';
@@ -197,14 +242,19 @@
 
             try {
                 const token = localStorage.getItem('jwtToken') || '';
-                const res = await fetch(`${API_BASE}/vacaciones`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': token ? `Bearer ${token}` : ''
-                    },
-                    body: JSON.stringify(payload)
-                });
+                const headers = { 'Authorization': token ? `Bearer ${token}` : '' };
+                let body;
+                if (residente) {
+                    // Con archivo se manda como formulario; el navegador pone el Content-Type solo
+                    body = new FormData();
+                    Object.entries(payload).forEach(([k, v]) => body.append(k, v));
+                    body.append('excel_obra', excelObra);
+                    body.append('plan_delegacion', planDelegacion);
+                } else {
+                    headers['Content-Type'] = 'application/json';
+                    body = JSON.stringify(payload);
+                }
+                const res = await fetch(`${API_BASE}/vacaciones`, { method: 'POST', headers, body });
 
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Error al registrar la solicitud.');
