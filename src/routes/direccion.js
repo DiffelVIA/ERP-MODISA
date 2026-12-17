@@ -26,6 +26,14 @@ const TIPOS_INCIDENCIA = {
 };
 const DIAS_ALERTA_DIRECTOR = 15;
 
+// La base guarda las horas en UTC (Aiven). Para mostrar y para contar días hábiles
+// se convierte siempre a hora de México; si no, lo de después de las 6 pm caería al día siguiente.
+const ZONA_MX = 'America/Mexico_City';
+const fechaMx = (d) => (d ? new Date(d).toLocaleDateString('en-CA', { timeZone: ZONA_MX }) : null);
+const horaMx = (d) => (d
+  ? `${fechaMx(d)} ${new Date(d).toLocaleTimeString('en-GB', { timeZone: ZONA_MX, hour: '2-digit', minute: '2-digit' })}`
+  : null);
+
 const normalizar = (t) => String(t || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const esDirector = (req) => ROLES_DIRECCION.includes(normalizar(req.usuario.rol));
 const idSesion = (req) => Number(req.usuario.id_employee);
@@ -39,10 +47,10 @@ function soloDirector(req, res, next) {
   next();
 }
 
-// Días hábiles transcurridos entre dos momentos (mismo día = 0)
+// Días hábiles transcurridos entre dos momentos, contados en hora de México (mismo día = 0)
 function diasHabilesEntre(desde, hasta) {
-  const a = aTexto(desde);
-  const b = aTexto(hasta);
+  const a = fechaMx(desde);
+  const b = fechaMx(hasta);
   if (!a || !b || b <= a) return 0;
   const siguiente = new Date(`${a}T12:00:00`);
   siguiente.setDate(siguiente.getDate() + 1);
@@ -98,12 +106,12 @@ router.get('/permisos', async (req, res) => {
       SELECT p.id_permiso, p.id_employee, TRIM(CONCAT(e.name, ' ', e.last_name)) AS empleado,
              p.tipo, DATE_FORMAT(p.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
              DATE_FORMAT(p.fecha_fin, '%Y-%m-%d') AS fecha_fin, p.dias_habiles, p.folio, p.comentarios,
-             DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i') AS registrado_en
+             p.created_at AS registrado_en
       FROM permisos_especiales p
       INNER JOIN employees e ON e.id_employee = p.id_employee
       ${filtro}
       ORDER BY p.fecha_inicio DESC`, params);
-    res.json(rows);
+    res.json(rows.map((r) => ({ ...r, registrado_en: horaMx(r.registrado_en) })));
   } catch (error) {
     console.error('❌ direccion/permisos GET:', error);
     res.status(500).json({ error: 'Error al consultar permisos especiales.' });
@@ -188,13 +196,18 @@ router.get('/incidencias', async (req, res) => {
     const [rows] = await pool.query(`
       SELECT i.id_incidencia, i.id_employee, TRIM(CONCAT(e.name, ' ', e.last_name)) AS empleado,
              i.tipo, i.origen, i.estado, DATE_FORMAT(i.fecha, '%Y-%m-%d') AS fecha, i.descripcion,
-             i.justificacion, DATE_FORMAT(i.justificada_en, '%Y-%m-%d %H:%i') AS justificada_en,
-             i.comentario_director, DATE_FORMAT(i.resuelta_en, '%Y-%m-%d %H:%i') AS resuelta_en
+             i.justificacion, i.justificada_en,
+             i.comentario_director, i.resuelta_en
       FROM incidencias i
       INNER JOIN employees e ON e.id_employee = i.id_employee
       ${filtros.length ? 'WHERE ' + filtros.join(' AND ') : ''}
       ORDER BY FIELD(i.estado, 'propuesta', 'confirmada', 'descartada'), i.fecha DESC`, params);
-    res.json(rows.map((r) => ({ ...r, tipo_texto: TIPOS_INCIDENCIA[r.tipo] || r.tipo })));
+    res.json(rows.map((r) => ({
+      ...r,
+      tipo_texto: TIPOS_INCIDENCIA[r.tipo] || r.tipo,
+      justificada_en: horaMx(r.justificada_en),
+      resuelta_en: horaMx(r.resuelta_en),
+    })));
   } catch (error) {
     console.error('❌ direccion/incidencias GET:', error);
     res.status(500).json({ error: 'Error al consultar incidencias.' });
@@ -299,16 +312,15 @@ async function calcularTiemposVacaciones() {
   }
 
   const hoy = new Date();
-  const fmt = (d) => (d ? `${aTexto(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : null);
   return solicitudes.map((s) => {
     const t = porSolicitud[s.id_vacacion] || {};
     // El reloj del director corre desde que el jefe autorizó
     const inicioDirector = t.jefe && s.estado_jefe === 'autorizada' ? t.jefe : null;
     return {
       ...s,
-      solicitada_en: fmt(t.solicitada),
-      jefe_en: fmt(t.jefe),
-      director_en: fmt(t.director),
+      solicitada_en: horaMx(t.solicitada),
+      jefe_en: horaMx(t.jefe),
+      director_en: horaMx(t.director),
       quien_jefe: t.quienJefe || s.jefe,
       quien_director: t.quienDirector || null,
       dias_jefe: t.jefe ? diasHabilesEntre(t.solicitada, t.jefe) : null,
@@ -376,7 +388,7 @@ router.get('/exportar', soloDirector, async (req, res) => {
       ['Estado', 'estado', 12]], tiempos);
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="KPIs_Direccion_${aTexto(new Date())}.xlsx"`);
+    res.setHeader('Content-Disposition', `attachment; filename="KPIs_Direccion_${fechaMx(new Date())}.xlsx"`);
     await libro.xlsx.write(res);
     res.end();
   } catch (err) {
