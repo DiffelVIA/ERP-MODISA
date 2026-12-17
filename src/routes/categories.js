@@ -1,22 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
+const { verificarToken, verificarRol } = require('../middlewares/authMiddleware');
 
-const verificarGerenteCostos = (req, res, next) => {
-    const rolUsuario = req.headers['x-user-rol'] ? req.headers['x-user-rol'].trim().toLowerCase() : '';
+// El rol sale del token verificado (req.usuario), nunca de un header del cliente
+const verificarGerenteCostos = verificarRol(["Gerente de Costos", "Director Operativo", "Compras"]);
 
-    const rolesPermitidos = ["gerente de costos", "director operativo", "compras"];
-
-    if (!rolesPermitidos.includes(rolUsuario)) {
-        return res.status(403).json({ 
-            success: false, 
-            error: "⛔ Acceso denegado. Este endpoint es confidencial y solo permite modificaciones por el Gerente de Costos o la Dirección Operativa." 
-        });
-    }
-    next(); 
-}; 
-
-router.get('/proyectos/:id/categorias', async (req, res) => {
+router.get('/proyectos/:id/categorias', verificarToken, async (req, res) => {
   const { id } = req.params;
   try {
     const [rows] = await pool.query(
@@ -30,7 +20,7 @@ router.get('/proyectos/:id/categorias', async (req, res) => {
   }
 });
 
-router.get('/project-categories/:id_project', async (req, res) => {
+router.get('/project-categories/:id_project', verificarToken, async (req, res) => {
     const idProject = req.params.id_project;
     let connection;
 
@@ -123,7 +113,7 @@ router.get('/project-categories/:id_project', async (req, res) => {
     }
 });
 
-router.post('/upload-hierarchy', verificarGerenteCostos, async (req, res) => {
+router.post('/upload-hierarchy', verificarToken, verificarGerenteCostos, async (req, res) => {
     const { id_project, csvData } = req.body;
     if (!id_project || !csvData) return res.status(400).json({ error: "Faltan parámetros requeridos." });
 
@@ -168,7 +158,7 @@ router.post('/upload-hierarchy', verificarGerenteCostos, async (req, res) => {
     }
 });
 
-router.post('/project-categories', verificarGerenteCostos, async (req, res) => {
+router.post('/project-categories', verificarToken, verificarGerenteCostos, async (req, res) => {
     const { id_project, grupo, categoria, subcategoria, mano_obra, materiales, maquinaria_equipo, contratos, total } = req.body;
     if (!id_project || !grupo || !categoria) return res.status(400).json({ error: "Campos obligatorios incompletos." });
 
@@ -187,7 +177,7 @@ router.post('/project-categories', verificarGerenteCostos, async (req, res) => {
     }
 });
 
-router.put('/project-categories/:id', verificarGerenteCostos, async (req, res) => {
+router.put('/project-categories/:id', verificarToken, verificarGerenteCostos, async (req, res) => {
     const idCategory = req.params.id;
     const { grupo, categoria, subcategoria, mano_obra, materiales, maquinaria_equipo, contratos, total } = req.body;
 
@@ -208,7 +198,7 @@ router.put('/project-categories/:id', verificarGerenteCostos, async (req, res) =
     }
 });
 
-router.delete('/project-categories/:id', verificarGerenteCostos, async (req, res) => {
+router.delete('/project-categories/:id', verificarToken, verificarGerenteCostos, async (req, res) => {
     const idCategory = req.params.id;
     const connection = await pool.getConnection();
     try {
@@ -224,7 +214,7 @@ router.delete('/project-categories/:id', verificarGerenteCostos, async (req, res
     }
 });
 
-router.get('/projects-active', async (req, res) => {
+router.get('/projects-active', verificarToken, async (req, res) => {
   try {
     const querySQL = `
       SELECT id_project, project_name 
