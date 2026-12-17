@@ -258,14 +258,25 @@ export function renderizarTabla(lista, datosVacaciones, obtenerDatosDesdeJWT) {
     if (item.documento_firmado_url) {
       expedienteHTML = `<a href="${escapeHTML(item.documento_firmado_url)}" target="_blank" rel="noopener noreferrer" style="padding:4px 8px; background:#eff6ff; color:#2563eb; border-radius:4px; font-weight:bold; font-size:11px; text-decoration:none;">📎 Ver Expediente</a>`;
     } else if (totalmenteAutorizada) {
-      if (esGerenteAdmin) {
-        expedienteHTML = `
-          <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
-            <button type="button" onclick="window.generarPdfImpresion(${idVacacion})" style="padding:4px 8px; background:#1e293b; color:#fff; border:none; border-radius:4px; font-size:11px; cursor:pointer; font-weight:600;">📄 Imprimir Formato</button>
+      // Solicitudes cargadas del Excel (corte dic 2026): el formato se firmó en papel
+      const esHistorica = String(item.observaciones || '').startsWith('Carga histórica');
+      const botonSubir = `
             <label style="padding:4px 8px; background:#2563eb; color:#fff; border-radius:4px; font-size:11px; cursor:pointer; font-weight:600;">
               📤 Subir Firmado
               <input type="file" accept="application/pdf" style="display:none;" onchange="window.subirExpedienteFirmado(${idVacacion}, this)">
-            </label>
+            </label>`;
+
+      if (esHistorica) {
+        expedienteHTML = `
+          <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
+            <span style="color:#64748b; font-size:11px; font-weight:600;">📁 Histórico (formato en papel)</span>
+            ${esGerenteAdmin ? botonSubir : ''}
+          </div>`;
+      } else if (esGerenteAdmin) {
+        expedienteHTML = `
+          <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
+            <button type="button" onclick="window.generarPdfImpresion(${idVacacion})" style="padding:4px 8px; background:#1e293b; color:#fff; border:none; border-radius:4px; font-size:11px; cursor:pointer; font-weight:600;">📄 Imprimir Formato</button>
+            ${botonSubir}
           </div>`;
       } else {
         expedienteHTML = `<span style="color:#2563eb; font-size:11px; font-weight:bold;">✅ Autorizada (Pendiente Impresión Admin)</span>`;
