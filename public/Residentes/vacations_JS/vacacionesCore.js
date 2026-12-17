@@ -58,7 +58,8 @@ function esRolAdministrativo() {
   const esGerenteAdmin = (
     rol === 'gerente administracion' ||
     rol === 'gerente de administracion' ||
-    (rol.includes('gerente') && rol.includes('administrac'))
+    (rol.includes('gerente') && rol.includes('administrac')) ||
+    rol === 'compras'
   );
 
   const esDirector = (
@@ -272,7 +273,8 @@ function configurarAlternadorVistasUI() {
   const esLaura = (
     userRolNormalizado === 'gerente administracion' || 
     userRolNormalizado === 'gerente de administracion' ||
-    (userRolNormalizado.includes('gerente') && userRolNormalizado.includes('administrac'))
+    (userRolNormalizado.includes('gerente') && userRolNormalizado.includes('administrac')) ||
+    userRolNormalizado === 'compras'
   );
 
   const esLuis = (
