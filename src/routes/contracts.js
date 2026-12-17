@@ -149,7 +149,7 @@ async function enviarCorreoRechazoDireccion(idContrato, comentarioRechazo) {
 
 router.post('/', verificarToken, upload.single('pdfFile'), async (req, res) => {
     const usuarioSesion = req.usuario || {};
-    const userRol = usuarioSesion.rol || req.headers['x-user-rol'];
+    const userRol = usuarioSesion.rol || '';
     const rolNormalizado = normalizarRolContrato(userRol);
 
     const pdfFile = req.file;
