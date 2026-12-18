@@ -48,6 +48,13 @@
                 <input type="number" id="dias_tomados" name="dias_tomados" readonly placeholder="Pendiente" required>
             </div>
 
+            <!-- Reglamento: menos de 15 días naturales de anticipación = solicitud extemporánea (desde el 4-ene-2027) -->
+            <div class="contenedor-formulario" id="bloqueExtemporanea" hidden>
+                <label for="motivo_extemporanea">Motivo de la solicitud extemporánea</label>
+                <textarea id="motivo_extemporanea" name="motivo_extemporanea" rows="3" maxlength="180" placeholder="Explica por qué no fue posible solicitarlas con 15 días de anticipación"></textarea>
+                <small>Tus vacaciones inician en menos de 15 días naturales. La solicitud quedará marcada como extemporánea y la Dirección Operativa decidirá si la autoriza.</small>
+            </div>
+
             <!-- Reglamento punto 23: solo se muestran al Residente de obra -->
             <div class="contenedor-formulario" id="bloqueExcelObra" hidden>
                 <label for="excel_obra">Programa de obra actualizado (Gantt y volúmenes de obra)</label>

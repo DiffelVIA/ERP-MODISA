@@ -122,6 +122,23 @@ function diasHabiles(inicioTexto, finTexto) {
   return total;
 }
 
+// Fecha que queda `n` días hábiles ANTES de `fechaTexto` (sin contarla). Ej.: lunes, 2 → jueves.
+// Se usa para la entrega previa a vacaciones del Residente de obra (recordatorios y fecha límite).
+function restarDiasHabiles(fechaTexto, n) {
+  const [y, m, d] = fechaTexto.split('-').map(Number);
+  const actual = new Date(y, m - 1, d);
+  const cache = {};
+  let contados = 0;
+  while (contados < n) {
+    actual.setDate(actual.getDate() - 1);
+    const anio = actual.getFullYear();
+    cache[anio] ||= festivosLFT(anio);
+    const diaSemana = actual.getDay();
+    if (diaSemana !== 0 && diaSemana !== 6 && !cache[anio].has(aTexto(actual))) contados++;
+  }
+  return aTexto(actual);
+}
+
 function sumarDias(fecha, dias) {
   const f = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
   f.setDate(f.getDate() + dias);
@@ -165,5 +182,5 @@ function decidirPeriodo(ingreso, fechaInicio, dias, previas = []) {
 
 module.exports = {
   aTexto, aniversario, aniosCumplidos, diasPorLey, inicioPeriodo, periodoDeSolicitud, resumenPeriodo,
-  festivosLFT, esFechaValida, diasHabiles, sumarDias, decidirPeriodo,
+  festivosLFT, esFechaValida, diasHabiles, restarDiasHabiles, sumarDias, decidirPeriodo,
 };

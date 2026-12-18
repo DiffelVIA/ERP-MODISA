@@ -166,6 +166,7 @@ app.listen(PORT, () => {
 
   let ultimaEjecucionMatutinaFlotilla = '';
   let ultimaEjecucionCierreViernesFlotilla = '';
+  let ultimaEjecucionEntregaSalida = '';
 
   const revisarHorariosFlotilla = async () => {
       try {
@@ -198,6 +199,18 @@ app.listen(PORT, () => {
                   if (resMatutino && resMatutino.success !== false) {
                       ultimaEjecucionMatutinaFlotilla = fechaClave;
                   }
+              }
+          }
+
+          // Entrega previa a vacaciones del Residente de obra (reglamento punto 23): 9:15, después
+          // del corte de las 9:00. Si el servidor estuvo dormido, se intenta en cualquier momento
+          // posterior del día; la bitácora de eventos evita avisos o incidencias duplicadas.
+          const despuesDe915 = hora > 9 || (hora === 9 && minuto >= 15);
+          if (diasHabiles.includes(diaSemana) && despuesDe915 && !avisosEnPausa()) {
+              if (ultimaEjecucionEntregaSalida !== fechaClave) {
+                  ultimaEjecucionEntregaSalida = fechaClave;
+                  const r = await vacacionesRouter.revisarEntregasSalidaVacaciones();
+                  console.log(`🏖️ Entrega previa a vacaciones: ${r.recordatorios} recordatorio(s), ${r.incidencias} incidencia(s).`);
               }
           }
 
