@@ -259,114 +259,101 @@ const notificarModificacionContrato = async (contractKey, targetGroupJid, detall
     }
 };
 
+// Etapa en la que está detenido un contrato: el orden es Costos → Dirección → firma.
+// Así el mensaje dice qué área tiene que actuar, en lugar de listar todo lo que falta.
+const etapaPendienteContrato = (contrato) => {
+    const estadoCostos = String(contrato.estado_costos || '').toLowerCase().trim();
+    const statusDireccion = String(contrato.status_direccion || '').toLowerCase().trim();
+    const estadoFirma = String(contrato.firma || '').toLowerCase().trim();
+    if (!['revisado', 'aprobado'].includes(estadoCostos)) return 'costos';
+    if (!['autorizado', 'autorizada'].includes(statusDireccion)) return 'direccion';
+    if (!['firmado', 'si', 'sí'].includes(estadoFirma)) return 'firma';
+    return null;
+};
+
+const SECCIONES_SEGUIMIENTO = [
+    { etapa: 'costos', titulo: '🔍 *Pendientes de revisión (Costos):*' },
+    { etapa: 'direccion', titulo: '✅ *Pendientes de autorización (Dirección):*' },
+    { etapa: 'firma', titulo: '✍️ *Pendientes de firma (contrato firmado / Compras):*' },
+];
+
+// Arma un mensaje por grupo de WhatsApp, con una sección por área responsable.
+// Devuelve [{ jid, texto, total }]. Es una función pura para poder probarla sin WhatsApp.
+const armarMensajesSeguimientoContratos = (contratos) => {
+    const porGrupo = new Map();
+    for (const contrato of contratos) {
+        const jid = contrato.whatsapp_group_jid ? String(contrato.whatsapp_group_jid).trim() : '';
+        const etapa = etapaPendienteContrato(contrato);
+        if (!jid || !etapa) continue;
+        if (!porGrupo.has(jid)) porGrupo.set(jid, { proyectos: new Set(), costos: [], direccion: [], firma: [] });
+        const grupo = porGrupo.get(jid);
+        if (contrato.project_name) grupo.proyectos.add(sanearTextoWhatsApp(contrato.project_name, 80));
+        const clave = sanearTextoWhatsApp(contrato.contract_key, 80) || `ID #${contrato.id_contract}`;
+        const proveedor = sanearTextoWhatsApp(contrato.supplier, 60);
+        grupo[etapa].push(`• ${clave}${proveedor ? ` – ${proveedor}` : ''}`);
+    }
+
+    const mensajes = [];
+    for (const [jid, grupo] of porGrupo.entries()) {
+        const encabezado = grupo.proyectos.size === 1
+            ? `📋 *Seguimiento de contratos – ${[...grupo.proyectos][0]}*`
+            : '📋 *Seguimiento de contratos*';
+        const partes = [encabezado];
+        let total = 0;
+        for (const { etapa, titulo } of SECCIONES_SEGUIMIENTO) {
+            if (grupo[etapa].length === 0) continue;
+            partes.push('', titulo, ...grupo[etapa]);
+            total += grupo[etapa].length;
+        }
+        partes.push('', '_Mensaje automático del ERP MODISA (martes y viernes)_');
+        mensajes.push({ jid, texto: partes.join('\n'), total });
+    }
+    return mensajes;
+};
+
 const verificarYNotificarContratosSinFirma = async () => {
     try {
         const listo = await esperarConexionWhatsApp();
         if (!listo) {
-            console.warn('⚠️ No se ejecutó la revisión de firmas: WhatsApp no está conectado.');
+            console.warn('⚠️ No se ejecutó la revisión de contratos: WhatsApp no está conectado.');
             return { success: false, message: 'WhatsApp no está conectado.' };
         }
 
-        console.log('🔍 Ejecutando revisión automática de contratos sin seguimiento (≥ 2 días)...');
+        console.log('🔍 Ejecutando seguimiento de contratos (≥ 2 días desde su registro)...');
 
-        const sql = `
-            SELECT 
-                c.id_contract,
-                c.contract_key,
-                c.supplier,
-                c.estado_costos,
-                c.status_direccion,
-                c.firma,
-                p.project_name,
-                p.whatsapp_group_jid,
-                DATEDIFF(NOW(), c.created_at) AS dias_transcurridos
+        const [contratos] = await pool.query(`
+            SELECT c.id_contract, c.contract_key, c.supplier, c.estado_costos, c.status_direccion, c.firma,
+                   p.project_name, p.whatsapp_group_jid
             FROM contracts c
             LEFT JOIN projects p ON c.id_project = p.id_project
             WHERE DATEDIFF(NOW(), c.created_at) >= 2
               AND LOWER(TRIM(IFNULL(c.status, ''))) != 'rechazado'
               AND LOWER(TRIM(IFNULL(c.status_direccion, ''))) != 'rechazado'
               AND LOWER(TRIM(IFNULL(c.estado_costos, ''))) != 'rechazado'
-              AND (
-                  LOWER(TRIM(IFNULL(c.estado_costos, ''))) NOT IN ('revisado', 'aprobado') OR
-                  LOWER(TRIM(IFNULL(c.status_direccion, ''))) NOT IN ('autorizado', 'autorizada') OR
-                  LOWER(TRIM(IFNULL(c.firma, ''))) NOT IN ('firmado', 'si', 'sí')
-              )
-        `;
+            ORDER BY c.contract_key
+        `);
 
-        const [contratos] = await pool.query(sql);
-
-        if (contratos.length === 0) {
-            console.log('✅ No hay contratos con falta de seguimiento mayores a 2 días hoy.');
-            return { success: true, message: 'No hay contratos con falta de seguimiento hoy.' };
+        const sinGrupo = contratos.filter(c => !c.whatsapp_group_jid && etapaPendienteContrato(c));
+        for (const c of sinGrupo) {
+            console.warn(`⚠️ Contrato ${c.contract_key} omitido: el proyecto "${c.project_name || 'Sin Proyecto'}" aún no tiene whatsapp_group_jid configurado.`);
         }
 
-        const gruposNotificación = new Map();
-
-        for (const contrato of contratos) {
-            const targetJid = contrato.whatsapp_group_jid ? String(contrato.whatsapp_group_jid).trim() : null;
-            if (!targetJid) {
-                console.warn(`⚠️ Contrato ${contrato.contract_key} omitido: el proyecto "${contrato.project_name || 'Sin Proyecto'}" aún no tiene whatsapp_group_jid configurado.`);
-                continue;
-            }
-
-            const claveLimpia = String(contrato.contract_key || `ID #${contrato.id_contract}`)
-                .replace(/[*_~`]/g, '')
-                .trim();
-
-            const estadoCostos = String(contrato.estado_costos || '').toLowerCase().trim();
-            const statusDireccion = String(contrato.status_direccion || '').toLowerCase().trim();
-            const estadoFirma = String(contrato.firma || '').toLowerCase().trim();
-
-            const faltantes = [];
-
-            if (!['revisado', 'aprobado'].includes(estadoCostos)) {
-                faltantes.push('falta de revisión');
-            }
-            if (!['autorizado', 'autorizada'].includes(statusDireccion)) {
-                faltantes.push('falta de autorización');
-            }
-            if (!['firmado', 'si', 'sí'].includes(estadoFirma)) {
-                faltantes.push('falta de firma');
-            }
-
-            if (faltantes.length === 0) continue;
-
-            let textoFaltantes = '';
-            if (faltantes.length === 1) {
-                textoFaltantes = faltantes[0].charAt(0).toUpperCase() + faltantes[0].slice(1);
-            } else if (faltantes.length === 2) {
-                textoFaltantes = `${faltantes[0].charAt(0).toUpperCase() + faltantes[0].slice(1)} y ${faltantes[1]}`;
-            } else {
-                textoFaltantes = `${faltantes[0].charAt(0).toUpperCase() + faltantes[0].slice(1)}, ${faltantes[1]} y ${faltantes[2]}`;
-            }
-
-            const lineaContrato = `${claveLimpia} ${textoFaltantes}`;
-
-            if (!gruposNotificación.has(targetJid)) {
-                gruposNotificación.set(targetJid, []);
-            }
-            gruposNotificación.get(targetJid).push(lineaContrato);
+        const mensajes = armarMensajesSeguimientoContratos(contratos);
+        if (mensajes.length === 0) {
+            console.log('✅ No hay contratos con seguimiento pendiente hoy.');
+            return { success: true, message: 'No hay contratos con seguimiento pendiente hoy.' };
         }
 
-        let mensajesEnviados = 0;
-
-        for (const [jidGrupo, listaLineas] of gruposNotificación.entries()) {
-            if (listaLineas.length === 0) continue;
-
-            const cuerpoMensaje = `Los siguientes contratos tienen falta de seguimiento:\n` +
-                listaLineas.join('\n');
-
-            await sock.sendMessage(jidGrupo, { text: cuerpoMensaje });
-            mensajesEnviados++;
-            console.log(`📲 Reporte consolidado enviado a (${jidGrupo}) con ${listaLineas.length} contrato(s).`);
+        for (const { jid, texto, total } of mensajes) {
+            await sock.sendMessage(jid, { text: texto });
+            console.log(`📲 Seguimiento de contratos enviado a (${jid}) con ${total} contrato(s).`);
         }
 
-        return { 
-            success: true, 
-            message: `Proceso finalizado. Mensajes consolidados enviados: ${mensajesEnviados}`,
-            totalContratosIdentificados: contratos.length 
+        return {
+            success: true,
+            message: `Proceso finalizado. Mensajes enviados: ${mensajes.length}`,
+            totalContratosIdentificados: mensajes.reduce((s, m) => s + m.total, 0)
         };
-
     } catch (error) {
         console.error('❌ Error en la verificación automática de contratos:', error);
         throw error;
@@ -836,6 +823,7 @@ module.exports = {
     iniciarWhatsApp,
     notificarModificacionContrato,
     verificarYNotificarContratosSinFirma,
+    armarMensajesSeguimientoContratos,
     notificarNuevasMinutas,
     notificarMinutasAplazadas,
     verificarYNotificarMinutasPendientes,

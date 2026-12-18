@@ -115,17 +115,34 @@ app.listen(PORT, () => {
       return objetivoMxEnMs - ahoraMxEnMs;
   };
 
+  // Periodo de descanso (p. ej. fin de año): con PAUSA_AVISOS=true en Render se callan los
+  // recordatorios de seguimiento (contratos, minutas y estatus matutino de flotilla).
+  // Siguen los de préstamos y el cierre de resguardo del viernes, que cuidan dinero y vehículos.
+  const avisosEnPausa = () => String(process.env.PAUSA_AVISOS || '').trim().toLowerCase() === 'true';
+  const diaSemanaMx = () => new Intl.DateTimeFormat('en-US', { timeZone: ZONA_HORARIA, weekday: 'short' }).format(new Date());
+  // El seguimiento de contratos se manda solo martes y viernes (antes era diario y se sentía invasivo).
+  const DIAS_SEGUIMIENTO_CONTRATOS = ['Tue', 'Fri'];
+
   const ejecutarRevisionesDiarias = async () => {
-      try {
-          await verificarYNotificarContratosSinFirma();
-      } catch (err) {
-          console.error('❌ Error en tarea programada de contratos:', err.message);
+      const enPausa = avisosEnPausa();
+      if (enPausa) {
+          console.log('⏸️ PAUSA_AVISOS activa: hoy no se envían recordatorios de contratos ni de minutas.');
       }
 
-      try {
-          await verificarYNotificarMinutasPendientes();
-      } catch (err) {
-          console.error('❌ Error en tarea programada de minutas:', err.message);
+      if (!enPausa && DIAS_SEGUIMIENTO_CONTRATOS.includes(diaSemanaMx())) {
+          try {
+              await verificarYNotificarContratosSinFirma();
+          } catch (err) {
+              console.error('❌ Error en tarea programada de contratos:', err.message);
+          }
+      }
+
+      if (!enPausa) {
+          try {
+              await verificarYNotificarMinutasPendientes();
+          } catch (err) {
+              console.error('❌ Error en tarea programada de minutas:', err.message);
+          }
       }
 
       try {
@@ -175,7 +192,7 @@ app.listen(PORT, () => {
           const minuto = parseInt(mapa.minute, 10);
 
           const diasHabiles = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-          if (diasHabiles.includes(diaSemana) && hora === 9 && minuto === 0) {
+          if (diasHabiles.includes(diaSemana) && hora === 9 && minuto === 0 && !avisosEnPausa()) {
               if (ultimaEjecucionMatutinaFlotilla !== fechaClave) {
                   const resMatutino = await notificarEstatusMatutinoFlotilla();
                   if (resMatutino && resMatutino.success !== false) {
