@@ -1,3 +1,11 @@
+// Si el usuario llegó desde un enlace de correo (p. ej. entrega previa a vacaciones), volvemos ahí.
+// Solo se aceptan rutas conocidas del propio ERP, para que nadie pueda redirigir a otro sitio.
+function destinoTrasLogin() {
+    const volver = localStorage.getItem('volverTrasLogin') || '';
+    localStorage.removeItem('volverTrasLogin');
+    return /^\/Residentes\/entrega_salida\.html\?id=\d+$/.test(volver) ? volver : 'principal.html';
+}
+
 (() => {
     const API_URL = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' ? 'http://localhost:3000/api' : 'https://erp-modisa.onrender.com/api';
 
@@ -54,7 +62,7 @@
                     rol: datos.rol,
                     loginTime: Date.now()
                 }));
-                window.location.href = "principal.html";
+                window.location.href = destinoTrasLogin();
             }
 
         } catch (error) {
@@ -106,7 +114,7 @@
             }));
 
             alert("Contraseña actualizada con éxito");
-            window.location.href = "principal.html";
+            window.location.href = destinoTrasLogin();
 
         } catch (error) {
             console.error(error);

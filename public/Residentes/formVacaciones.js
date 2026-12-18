@@ -42,6 +42,23 @@
     const VIGENCIA_ANEXOS = '2027-01-04';
     const anexosObligatorios = () =>
         new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }) >= VIGENCIA_ANEXOS;
+    // Solicitud extemporánea: menos de 15 días naturales de anticipación, desde la misma vigencia
+    const DIAS_ANTICIPACION = 15;
+    const MIN_MOTIVO_EXTEMPORANEA = 10;
+    const hoyMx = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+    function fechaMinimaSinJustificar() {
+        const [y, m, d] = hoyMx().split('-').map(Number);
+        const f = new Date(y, m - 1, d + DIAS_ANTICIPACION);
+        return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`;
+    }
+    function esFechaExtemporanea(fechaInicio) {
+        return Boolean(fechaInicio) && hoyMx() >= VIGENCIA_ANEXOS && fechaInicio < fechaMinimaSinJustificar();
+    }
+    function mostrarMotivoExtemporanea(mostrar) {
+        const bloque = document.getElementById('bloqueExtemporanea');
+        if (bloque) bloque.hidden = !mostrar;
+    }
+
     const normalizarTexto = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
     // Reglamento punto 23: el Residente de obra anexa su Excel (Gantt y volúmenes de obra)
@@ -196,6 +213,8 @@
         }
 
         inputInicio.addEventListener('change', calcularDiasHabiles);
+        // El servidor tiene la última palabra (los socios están exentos), pero avisamos desde aquí
+        inputInicio.addEventListener('change', () => mostrarMotivoExtemporanea(esFechaExtemporanea(inputInicio.value)));
         inputFin.addEventListener('change', calcularDiasHabiles);
     }
 
@@ -219,6 +238,15 @@
 
             if (!fechaInicio || !fechaFin || isNaN(diasTomados) || diasTomados <= 0) {
                 alert('⚠️ Por favor selecciona un rango de fechas válido con al menos 1 día hábil.');
+                return;
+            }
+
+            const inputMotivo = document.getElementById('motivo_extemporanea');
+            const bloqueMotivo = document.getElementById('bloqueExtemporanea');
+            const motivoExtemporanea = (bloqueMotivo && !bloqueMotivo.hidden && inputMotivo) ? inputMotivo.value.trim() : '';
+            if (bloqueMotivo && !bloqueMotivo.hidden && motivoExtemporanea.length < MIN_MOTIVO_EXTEMPORANEA) {
+                alert(`⚠️ Tu solicitud es extemporánea. Escribe el motivo (mínimo ${MIN_MOTIVO_EXTEMPORANEA} caracteres).`);
+                if (inputMotivo) inputMotivo.focus();
                 return;
             }
 
@@ -249,6 +277,7 @@
                 fecha_fin: fechaFin,
                 dias_tomados: diasTomados
             };
+            if (motivoExtemporanea) payload.motivo_extemporanea = motivoExtemporanea;
 
             try {
                 const token = localStorage.getItem('jwtToken') || '';
@@ -267,6 +296,11 @@
                 const res = await fetch(`${API_BASE}/vacaciones`, { method: 'POST', headers, body });
 
                 const data = await res.json();
+                if (!res.ok && data.codigo === 'requiere_motivo') {
+                    // El servidor detectó que es extemporánea: mostramos el campo del motivo
+                    mostrarMotivoExtemporanea(true);
+                    if (inputMotivo) inputMotivo.focus();
+                }
                 if (!res.ok) throw new Error(data.error || 'Error al registrar la solicitud.');
 
                 alert(data.message || '🎉 Solicitud de vacaciones registrada correctamente.');

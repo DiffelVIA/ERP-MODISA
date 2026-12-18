@@ -313,10 +313,28 @@ export function renderizarTabla(lista, datosVacaciones, obtenerDatosDesdeJWT) {
            style="display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-right:6px; border:none; border-radius:50%; background:transparent; color:#94a3b8; font-size:12px; font-weight:bold; line-height:1; cursor:pointer; transition:all 0.15s ease; vertical-align:middle;">✕</button>`
       : '';
 
+    // Reglamento: solicitud con menos de 15 días de anticipación (el servidor la marca al registrarla)
+    const textoExtemporanea = String(item.observaciones || '').startsWith('EXTEMPORÁNEA')
+      ? String(item.observaciones).split(' | ')[0]
+      : '';
+    const extemporaneaHTML = textoExtemporanea
+      ? `<div title="${escapeHTML(textoExtemporanea)}" style="margin-top:4px; padding:2px 6px; background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:4px; font-size:10px; font-weight:bold; display:inline-block;">⚠️ Extemporánea</div>
+         <div style="margin-top:2px; font-size:10px; color:#7f1d1d; max-width:180px; white-space:normal;">${escapeHTML(textoExtemporanea.replace(/^EXTEMPORÁNEA\s*/, ''))}</div>`
+      : '';
+
+    // Residente de obra: acceso a la entrega previa (reglamento punto 23) en sus vacaciones aprobadas por venir
+    const hoyMx = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+    const entregaSalidaHTML = (
+      esSolicitantePropio && totalmenteAutorizada &&
+      userRolNormalizado === 'residente de obra' && fechaInicio > hoyMx
+    )
+      ? `<div style="margin-top:4px;"><a href="entrega_salida.html?id=${idVacacion}" style="padding:3px 8px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe; border-radius:4px; font-size:10px; font-weight:bold; text-decoration:none;">📦 Entrega previa</a></div>`
+      : '';
+
     return `
       <tr data-id="${idVacacion}">
         <td><div style="display:flex; align-items:center;">${botonEliminarHTML}<strong>${empNombre}</strong></div></td>
-        <td style="text-align: center;">${fechaSolicitud}</td>
+        <td style="text-align: center;">${fechaSolicitud}${extemporaneaHTML}</td>
         <td style="text-align: center; color: #2563eb; font-weight: bold;">${diasLey}</td>
         
         <td style="text-align: center; color: #16a34a; font-weight: bold;">${diasFaltantes}</td>
@@ -331,7 +349,7 @@ export function renderizarTabla(lista, datosVacaciones, obtenerDatosDesdeJWT) {
         <td style="text-align: center;">${selectDirHTML}</td>
         <td style="font-size: 11px; color: #475569;">${escapeHTML(item.observaciones_director || '-')}</td>
 
-        <td style="text-align: center;">${expedienteHTML}</td> 
+        <td style="text-align: center;">${expedienteHTML}${entregaSalidaHTML}</td> 
       </tr>
     `;
   }).join('');

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Entrega previa a vacaciones - MODISA</title>
+    <script>
+        // Antes de timeout.js (que manda al login si no hay sesión): recordar a dónde volver.
+        // login.js solo acepta esta página como destino.
+        (function () {
+            var id = new URLSearchParams(location.search).get('id');
+            if (/^\d+$/.test(id || '')) localStorage.setItem('volverTrasLogin', '/Residentes/entrega_salida.html?id=' + id);
+        })();
+    </script>
+    <script src="/timeout.js"></script>
+    <link rel="icon" type="image/x-icon" href="/img/MODISA-favicon.ico">
+    <link rel="stylesheet" href="/css/variables.css">
+    <link rel="stylesheet" href="/css/layout.css">
+    <link rel="stylesheet" href="/css/components.css">
+</head>
+<body>
+    <header id="header">
+        <div>
+            <img src="/img/logo.png" alt="logo" id="logo">
+        </div>
+        <nav>
+            <ul>
+                <li><a href="../principal.html?panel=residentes">Volver a Panel Empleados</a></li>
+            </ul>
+        </nav>
+    </header>
+
+    <main class="form_main">
+        <h1>📦 Entrega previa a vacaciones</h1>
+        <p id="estadoEntrega">Cargando tu solicitud...</p>
+
+        <form id="form-entrega" hidden>
+            <div class="contenedor-formulario">
+                <label for="excel_obra">Programa de obra actualizado (Gantt y volúmenes de obra)</label>
+                <input type="file" id="excel_obra" name="excel_obra" accept=".xlsx,.xlsm,.xls" required>
+                <small>Excel .xlsx, .xlsm o .xls (máx. 10 MB).</small>
+            </div>
+            <div class="contenedor-formulario">
+                <label for="plan_delegacion">Plan de delegación actualizado (a quién dejas encargado)</label>
+                <input type="file" id="plan_delegacion" name="plan_delegacion" accept=".docx,.doc,.pdf" required>
+                <small>Word o PDF (máx. 10 MB). Ambos archivos se envían solo a la Subdirección de Obra y a la Dirección Operativa.</small>
+            </div>
+            <div class="contenedor-botones">
+                <button type="submit" id="btnEntregar" class="btn btn-primary">Entregar archivos</button>
+            </div>
+        </form>
+    </main>
+
+    <footer id="footer">
+        <p>Aplicación para la gestión de vacaciones MODISA ®</p>
+        <p>Reglamento de vacaciones, punto 23: entrega a más tardar 2 días hábiles antes de salir, antes de las 9:00.</p>
+    </footer>
+
+    <script src="entregaSalida.js"></script>
+</body>
+</html>
